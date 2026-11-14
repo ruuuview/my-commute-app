@@ -57,6 +57,97 @@ public struct DeliveryStatusIcon: View {
   }
 }
 
+public struct WhiteDiscStatusIcon: View {
+  let severityTier: Int
+  let size: CGFloat
+
+  public init(severityTier: Int, size: CGFloat = 24) {
+    self.severityTier = severityTier
+    self.size = size
+  }
+
+  private var iconName: String {
+    switch severityTier {
+    case 1:
+      return "clock.fill"
+    case 2:
+      return "exclamationmark.triangle.fill"
+    case 3:
+      return "xmark"
+    default:
+      return "checkmark"
+    }
+  }
+
+  private var iconColor: Color {
+    switch severityTier {
+    case 1:
+      return Color(hex: 0xFFB000)
+    case 2, 3:
+      return Color(hex: 0xFF3B30)
+    default:
+      return Color(hex: 0x30D158)
+    }
+  }
+
+  public var body: some View {
+    ZStack {
+      Circle()
+        .fill(Color.white)
+        .frame(width: size, height: size)
+
+      if severityTier == 3 {
+        Circle()
+          .stroke(Color.black, lineWidth: size * 0.05)
+          .frame(width: size, height: size)
+      }
+
+      Image(systemName: iconName)
+        .font(.system(size: size * 0.45, weight: .black))
+        .foregroundColor(iconColor)
+    }
+    .accessibilityHidden(true)
+  }
+}
+
+public struct HighlightedRerouteChip: View {
+  let lineId: String
+
+  public init(lineId: String) {
+    self.lineId = lineId
+  }
+
+  private var rerouteURL: URL? {
+    let clean = lineId.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty else { return nil }
+    let encoded = clean.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? clean
+    return URL(string: "mycommute://reroute?line=\(encoded)")
+  }
+
+  @ViewBuilder
+  public var body: some View {
+    if let url = rerouteURL {
+      Link(destination: url) {
+        HStack(spacing: 5) {
+          Image(systemName: "signpost.right.and.left.fill")
+            .font(.system(size: 11, weight: .bold))
+          Text("Reroute")
+            .font(.system(size: 11.5, weight: .bold))
+        }
+        .foregroundColor(.black)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(Color.white)
+        .clipShape(Capsule())
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+      }
+      .fixedSize(horizontal: true, vertical: false)
+      .accessibilityLabel("View Reroute")
+    }
+  }
+}
+
 public struct DeliveryTrackView: View {
   let attributes: MyCommuteLiveActivityAttributes
   let state: MyCommuteLiveActivityAttributes.ContentState
@@ -103,9 +194,9 @@ public struct DeliveryTrackView: View {
   }
 
   // MARK: - Dedicated Disruption Takeover View (Severity Tier >= 2)
-  // Single-column natural hierarchy: line identity on top, status icon
-  // paired directly with disruption headline, unsevered cause, and a single
-  // Reroute action capsule at the bottom right.
+  // Single-column natural hierarchy: line identity + HighlightedRerouteChip in Row 1,
+  // status icon welded directly with disruption headline in Row 2,
+  // and real TfL cause directly beneath Row 2 when present.
   private var disruptionView: some View {
     VStack(alignment: .leading, spacing: 8) {
       // Row 1: Line accent bar + canonical line name
@@ -115,14 +206,14 @@ public struct DeliveryTrackView: View {
         Text(lineDisplayName)
           .font(.system(size: 12, weight: .semibold))
           .foregroundColor(.white.opacity(0.85))
+          .lineLimit(1)
         Spacer()
+        HighlightedRerouteChip(lineId: lineId)
       }
 
       // Row 2: Status Icon + Disruption Headline (Together)
       HStack(spacing: 8) {
-        Image(systemName: disruptionStatusIcon(for: state.severityTier))
-          .font(.system(size: 20, weight: .bold))
-          .foregroundColor(disruptionStatusColor(for: state.severityTier))
+        WhiteDiscStatusIcon(severityTier: state.severityTier, size: 24)
           .accessibilityHidden(true)
 
         Text(disruptionHeadline)
@@ -134,29 +225,12 @@ public struct DeliveryTrackView: View {
       }
 
       // Row 3: Real TfL cause only — reason field first, zero fake fallback filler.
-      if let cause = resolvedDisruptionCause {
+      if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
           .font(.system(size: 12.5, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
           .lineLimit(3)
           .fixedSize(horizontal: false, vertical: true)
-      }
-
-      // Row 4: Single Reroute action at bottom right
-      if let url = rerouteURL, !lineId.isEmpty {
-        HStack {
-          Spacer()
-          Link(destination: url) {
-            Text("Reroute")
-              .font(.system(size: 12, weight: .bold))
-              .foregroundColor(.white)
-              .padding(.horizontal, 12)
-              .padding(.vertical, 6)
-              .background(Color.white.opacity(0.18))
-              .clipShape(Capsule())
-          }
-          .accessibilityLabel("Reroute \(lineDisplayName)")
-        }
       }
     }
   }
@@ -191,23 +265,11 @@ public struct DeliveryTrackView: View {
   }
 
   private var disruptionHeadline: String {
-    let rawSeverity = state.statusSeverity.trimmingCharacters(in: .whitespacesAndNewlines)
-    if !rawSeverity.isEmpty && rawSeverity.lowercased() != "good" && rawSeverity.lowercased() != "normal" {
-      if rawSeverity == "severe_delays" { return "Severe Delays" }
-      if rawSeverity == "minor_delays" { return "Minor Delays" }
-      if rawSeverity == "part_suspended" { return "Part Suspended" }
-      if rawSeverity == "suspended" { return "Suspended" }
-      return rawSeverity
-    }
-    let raw = state.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-    for separator in [" — ", " - ", ": ", " ("] {
-      if let sepRange = raw.range(of: separator) {
-        let candidate = String(raw[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !candidate.isEmpty { return candidate }
-      }
-    }
-    if !raw.isEmpty { return raw }
-    return state.severityTier == 3 ? "Suspended" : "Severe Delays"
+    resolvedDisruptionHeadline(
+      statusSeverity: state.statusSeverity,
+      statusText: state.statusText,
+      severityTier: state.severityTier
+    )
   }
 
   private var disruptionCauseText: String? {
@@ -721,6 +783,30 @@ public func cleanDisruptionReason(_ raw: String, max: Int = 70) -> String? {
   return s
 }
 
+public func resolvedDisruptionHeadline(statusSeverity: String, statusText: String, severityTier: Int) -> String {
+  let rawSeverity = statusSeverity.trimmingCharacters(in: .whitespacesAndNewlines)
+  if !rawSeverity.isEmpty && rawSeverity.lowercased() != "good" && rawSeverity.lowercased() != "normal" {
+    if rawSeverity == "severe_delays" { return "Severe Delays" }
+    if rawSeverity == "minor_delays" { return "Minor Delays" }
+    if rawSeverity == "part_suspended" { return "Part Suspended" }
+    if rawSeverity == "suspended" { return "Suspended" }
+    if rawSeverity == "part_closure" { return "Part Closure" }
+    if rawSeverity == "planned_closure" { return "Planned Closure" }
+    if rawSeverity == "reduced_service" { return "Reduced Service" }
+    if rawSeverity == "special_service" { return "Special Service" }
+    return rawSeverity
+  }
+  let raw = statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+  for separator in [" — ", " - ", ": ", " ("] {
+    if let sepRange = raw.range(of: separator) {
+      let candidate = String(raw[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if !candidate.isEmpty { return candidate }
+    }
+  }
+  if !raw.isEmpty { return raw }
+  return severityTier == 3 ? "Suspended" : severityTier == 1 ? "Minor Delays" : "Severe Delays"
+}
+
 // MARK: - Dedicated Disruption Bottom View for Dynamic Island Expanded
 public struct DisruptionExpandedBottomView: View {
   let state: MyCommuteLiveActivityAttributes.ContentState
@@ -735,7 +821,15 @@ public struct DisruptionExpandedBottomView: View {
     state.severityTier >= 2 ? Color(hex: 0xFF3B30) : Color(hex: 0xFFB000)
   }
 
-  private var causeText: String? {
+  private var disruptionHeadline: String {
+    resolvedDisruptionHeadline(
+      statusSeverity: state.statusSeverity,
+      statusText: state.statusText,
+      severityTier: state.severityTier
+    )
+  }
+
+  private var resolvedDisruptionCause: String? {
     if let reason = state.reason, let cleaned = cleanDisruptionReason(reason) {
       return cleaned
     }
@@ -747,40 +841,28 @@ public struct DisruptionExpandedBottomView: View {
   }
 
   public var body: some View {
-    HStack(alignment: .center, spacing: 10) {
-      Circle()
-        .fill(headlineColor)
-        .frame(width: 24, height: 24)
-        .overlay(
-          Image(systemName: "exclamationmark.triangle.fill")
-            .font(.system(size: 11, weight: .bold))
-            .foregroundColor(.white)
-        )
+    VStack(alignment: .leading, spacing: 4) {
+      // Row 1: WhiteDiscStatusIcon + status headline welded side-by-side on left
+      HStack(spacing: 8) {
+        WhiteDiscStatusIcon(severityTier: state.severityTier, size: 20)
+          .accessibilityHidden(true)
 
-      if let cause = causeText, !cause.isEmpty {
+        Text(disruptionHeadline)
+          .font(.system(size: 15, weight: .bold, design: .rounded))
+          .foregroundColor(headlineColor)
+          .lineLimit(1)
+          .minimumScaleFactor(0.8)
+
+        Spacer()
+      }
+
+      // Row 2: Cause text directly below headline when present
+      if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
           .font(.system(size: 11.5, weight: .medium))
           .foregroundColor(.white.opacity(0.85))
           .lineLimit(2)
           .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 4)
-
-      if !lineId.isEmpty {
-        Link(destination: URL(string: "mycommute://reroute?line=\(lineId)")!) {
-          HStack(spacing: 4) {
-            Image(systemName: "arrow.triangle.swap")
-              .font(.system(size: 10, weight: .bold))
-            Text("Reroute")
-              .font(.system(size: 11, weight: .bold))
-          }
-          .foregroundColor(.white)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 6)
-          .background(Color.white.opacity(0.18))
-          .clipShape(Capsule())
-        }
       }
     }
   }

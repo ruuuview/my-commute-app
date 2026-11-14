@@ -196,18 +196,35 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(liveActivity).toMatch(/stroke\(Color\.white\.opacity\(0\.12\), lineWidth: 0\.5\)/);
     });
 
-    it('verifies disruptionView pairs status icon directly with headline and places Reroute at bottom right', () => {
+    it('verifies DeliveryTrackView defines WhiteDiscStatusIcon matching widget StatusIcon parity', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      expect(deliveryTrack).toContain('public struct WhiteDiscStatusIcon: View');
+      expect(deliveryTrack).toMatch(/Circle\(\)\s*\.fill\(Color\.white\)/);
+      expect(deliveryTrack).toContain('"clock.fill"');
+      expect(deliveryTrack).toContain('"exclamationmark.triangle.fill"');
+      expect(deliveryTrack).toContain('"xmark"');
+      expect(deliveryTrack).toMatch(/severityTier == 3[\s\S]*stroke\(Color\.black/);
+    });
+
+    it('verifies DeliveryTrackView defines HighlightedRerouteChip with signpost icon and 44pt touch target', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      expect(deliveryTrack).toContain('public struct HighlightedRerouteChip: View');
+      expect(deliveryTrack).toContain('"signpost.right.and.left.fill"');
+      expect(deliveryTrack).toContain('Text("Reroute")');
+      expect(deliveryTrack).toMatch(/frame\(minWidth: 44, minHeight: 44\)|minHeight: 44/);
+      expect(deliveryTrack).toMatch(/contentShape\(Rectangle\(\)\)/);
+      expect(deliveryTrack).toContain('mycommute://reroute?line=');
+    });
+
+    it('verifies disruptionView places HighlightedRerouteChip in Row 1 and welds WhiteDiscStatusIcon with headline in Row 2', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
       expect(deliveryTrack).toMatch(/font\(\.system\(size: 24, weight: \.bold, design: \.rounded\)\)/);
-      expect(deliveryTrack).toContain('func disruptionStatusIcon(for tier: Int) -> String');
-      expect(deliveryTrack).toContain('func disruptionStatusColor(for tier: Int) -> Color');
-      expect(deliveryTrack).not.toContain('LineColor.onColor');
-      // Widget parity (CommuteWidget StatusIcon): minor=amber clock, severe=red triangle, suspended=red X
-      expect(deliveryTrack).toMatch(/tier == 1[\s\S]{0,40}"clock\.fill"/);
-      expect(deliveryTrack).toMatch(/tier == 2[\s\S]{0,40}"exclamationmark\.triangle\.fill"/);
-      expect(deliveryTrack).toContain('"xmark"');
-      // Icon and headline paired together in HStack (zero 200pt gap across card)
-      expect(deliveryTrack).toMatch(/HStack\(spacing:\s*8\)\s*\{\s*\n\s*Image\(systemName:\s*disruptionStatusIcon[\s\S]*?Text\(disruptionHeadline\)/);
+      // Row 1: Line identity on left, HighlightedRerouteChip on right
+      expect(deliveryTrack).toMatch(/HStack\(spacing: 7\)\s*\{\s*AccentBar[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Spacer\(\)[\s\S]*?HighlightedRerouteChip\(lineId: lineId\)/);
+      // Row 2: WhiteDiscStatusIcon + headline welded side-by-side
+      expect(deliveryTrack).toMatch(/HStack\(spacing: 8\)\s*\{\s*WhiteDiscStatusIcon\(severityTier: state\.severityTier[\s\S]*?Text\(disruptionHeadline\)/);
+      // Row 3: resolvedDisruptionCause directly beneath Row 2
+      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)/);
     });
 
     it('verifies LockScreenView carries the whitelisted reroute deep link via widgetURL', () => {
@@ -223,11 +240,27 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(liveActivity).not.toContain('SOFTEN_THRESHOLD_SECONDS');
     });
 
-    it('verifies DisruptionExpandedBottomView has 24pt circle with headlineColor and warning glyph on left', () => {
+    it('verifies DisruptionExpandedBottomView welds WhiteDiscStatusIcon with status headline and places cause directly beneath', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
-      expect(deliveryTrack).toMatch(/Circle\(\)\s*\.fill\(headlineColor\)\s*\.frame\(width: 24, height: 24\)/);
-      expect(deliveryTrack).toMatch(/DisruptionExpandedBottomView[\s\S]*Image\(systemName: "exclamationmark\.triangle\.fill"\)/);
-      expect(deliveryTrack).toMatch(/headlineColor[\s\S]*0xFF3B30[\s\S]*0xFFB000/);
+      const start = deliveryTrack.indexOf('public struct DisruptionExpandedBottomView');
+      const block = deliveryTrack.slice(start);
+      // Bottom region: WhiteDiscStatusIcon + status headline welded side-by-side on left
+      expect(block).toMatch(/HStack\(spacing: \d+\)\s*\{\s*WhiteDiscStatusIcon\(severityTier: state\.severityTier[\s\S]*?Text\(/);
+      // Cause directly beneath
+      expect(block).toMatch(/if let cause = resolvedDisruptionCause[\s\S]*?Text\(cause\)/);
+      // Reroute button removed from bottom region (now in DynamicIslandExpandedRegion(.trailing))
+      expect(block).not.toContain('mycommute://reroute');
+    });
+
+    it('verifies DynamicIslandExpandedRegion(.trailing) routes disruptions to HighlightedRerouteChip', () => {
+      const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
+      expect(liveActivity).toMatch(/DynamicIslandExpandedRegion\(\.trailing\)[\s\S]*?HighlightedRerouteChip\(lineId: context\.attributes\.lineId\)/);
+    });
+
+    it('verifies CompactIslandView trailing pill pairs 16pt WhiteDiscStatusIcon with status text', () => {
+      const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
+      expect(liveActivity).toMatch(/WhiteDiscStatusIcon\(severityTier: context\.state\.severityTier,\s*size:\s*16\)/);
+      expect(liveActivity).toMatch(/Text\(label\)/);
     });
 
     it('verifies approachingView separates destination and non-truncating ETA countdown into HStack', () => {
@@ -266,13 +299,14 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       }
     });
 
-    it('verifies the disruption card renders exactly one Reroute action (left detourSlot button deleted)', () => {
+    it('verifies the disruption card renders exactly one Reroute action in Row 1 (legacy bottom reroute and detourSlot deleted)', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
       const start = deliveryTrack.indexOf('private var disruptionView');
       const end = deliveryTrack.indexOf('private var resolvedDisruptionCause');
       const block = deliveryTrack.slice(start, end);
       expect(block).not.toContain('detourSlot');
-      expect((block.match(/Text\("Reroute"\)/g) || []).length).toBe(1);
+      expect((block.match(/HighlightedRerouteChip/g) || []).length).toBe(1);
+      expect(block).not.toMatch(/Row 4/);
     });
 
     it('verifies the compact island never fabricates a 2m ETA when none is known', () => {
@@ -283,6 +317,38 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
     it('verifies the compact island is exhaustive at severityTier >= 1 even when the status label is unknown', () => {
       const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
       expect(liveActivity).toMatch(/severityTier >= 1 \{\s*\n\s*let label = compactStatusLabel\(for: context\.state\.statusText\)\s*\?\?/s);
+    });
+
+    it('verifies resolvedDisruptionHeadline covers tier 1 minor delays in fallback logic and snake_case formatting', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      expect(deliveryTrack).toMatch(/public func resolvedDisruptionHeadline/);
+      expect(deliveryTrack).toMatch(/severityTier == 1\s*\?\s*"Minor Delays"/);
+      expect(deliveryTrack).toMatch(/severityTier == 3\s*\?\s*"Suspended"/);
+    });
+
+    it('verifies WhiteDiscStatusIcon enforces accessibilityHidden directly to prevent raw symbol readout', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      const start = deliveryTrack.indexOf('public struct WhiteDiscStatusIcon: View');
+      const end = deliveryTrack.indexOf('public struct HighlightedRerouteChip: View');
+      const block = deliveryTrack.slice(start, end);
+      expect(block).toContain('.accessibilityHidden(true)');
+    });
+
+    it('verifies HighlightedRerouteChip applies fixedSize to guarantee 44pt touch target and prevent squeezing', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      const start = deliveryTrack.indexOf('public struct HighlightedRerouteChip: View');
+      const end = deliveryTrack.indexOf('public struct DeliveryTrackView: View');
+      const block = deliveryTrack.slice(start, end);
+      expect(block).toContain('.fixedSize(horizontal: true, vertical: false)');
+    });
+
+    it('verifies disruptionView guards lineDisplayName with lineLimit(1) and cause with !cause.isEmpty', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      const start = deliveryTrack.indexOf('private var disruptionView: some View');
+      const end = deliveryTrack.indexOf('private var resolvedDisruptionCause: String?');
+      const block = deliveryTrack.slice(start, end);
+      expect(block).toMatch(/Text\(lineDisplayName\)[\s\S]*?\.lineLimit\(1\)/);
+      expect(block).toMatch(/if let cause = resolvedDisruptionCause,\s*!cause\.isEmpty/);
     });
 
     it('verifies the expanded pill clamps to short status labels and never leaks raw statusText', () => {

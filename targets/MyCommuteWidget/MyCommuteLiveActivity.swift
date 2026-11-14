@@ -128,8 +128,14 @@ struct MyCommuteLiveActivityWidget: Widget {
           .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          ExpandedStatusPill(context: context)
-            .padding(.trailing, 4)
+          let isShushCard = context.attributes.cardKind == "shush" || (context.attributes.cardKind == nil && context.attributes.originStation.isEmpty && context.attributes.destinationStation.isEmpty)
+          if isShushCard || context.state.severityTier >= 2 {
+            HighlightedRerouteChip(lineId: context.attributes.lineId)
+              .padding(.trailing, 4)
+          } else {
+            ExpandedStatusPill(context: context)
+              .padding(.trailing, 4)
+          }
         }
         DynamicIslandExpandedRegion(.bottom) {
           let isShushCard = context.attributes.cardKind == "shush" || (context.attributes.cardKind == nil && context.attributes.originStation.isEmpty && context.attributes.destinationStation.isEmpty)
@@ -212,7 +218,7 @@ func disruptionHeadline(for rawStatus: String, severityTier: Int) -> String {
     }
   }
   if !cleaned.isEmpty { return cleaned }
-  return severityTier == 3 ? "Suspended" : "Severe Delays"
+  return severityTier == 3 ? "Suspended" : severityTier == 1 ? "Minor Delays" : "Severe Delays"
 }
 
 // MARK: - Compact / Minimal
@@ -276,22 +282,25 @@ private struct CompactIslandView: View {
           ?? (context.state.severityTier >= 2 ? "Severe" : "Minor")
         let isSevere = context.state.severityTier >= 2
         let dotColor = isSevere ? Color(hex: 0xFF3B30) : Color(hex: 0xFFB000)
-        Text(label)
-          .font(.system(size: 11, weight: .bold))
-          .foregroundColor(dotColor)
-          .lineLimit(1)
-          .padding(.horizontal, 6)
-          .padding(.vertical, 2.5)
-          .background(
-            Capsule()
-              .fill(dotColor.opacity(0.16))
-          )
-          .overlay(
-            Capsule()
-              .stroke(dotColor.opacity(0.35), lineWidth: 0.5)
-          )
-          .fixedSize(horizontal: true, vertical: false)
-          .accessibilityLabel("\(label) on \(lineDisplayName)")
+        HStack(spacing: 3.5) {
+          WhiteDiscStatusIcon(severityTier: context.state.severityTier, size: 16)
+          Text(label)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundColor(dotColor)
+            .lineLimit(1)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2.5)
+        .background(
+          Capsule()
+            .fill(dotColor.opacity(0.16))
+        )
+        .overlay(
+          Capsule()
+            .stroke(dotColor.opacity(0.35), lineWidth: 0.5)
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("\(label) on \(lineDisplayName)")
       } else if context.state.phase == "line_picker" {
         let count = context.state.availableLines?.count ?? 0
         Text("\(count) lines")

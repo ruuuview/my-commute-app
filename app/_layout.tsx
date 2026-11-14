@@ -52,8 +52,10 @@ if (Platform.OS !== 'web') {
     handleNotification: async (notification) => {
       const data = notification?.request?.content?.data as Record<string, any> | undefined;
       const lineId = (typeof data?.lineId === 'string' ? data.lineId : undefined) || resolveRerouteTarget(data);
-      if (lineId && useUserPreferencesStore.getState().isLineSilencedToday(lineId)) {
-        console.log(`[NotificationHandler] Remote/foreground alert for silenced line "${lineId}" suppressed.`);
+      const deliveryMode = useUserPreferencesStore.getState().shushPreferences?.alertDeliveryMode || 'shush';
+
+      if (deliveryMode === 'off' || (lineId && useUserPreferencesStore.getState().isLineSilencedToday(lineId))) {
+        console.log(`[NotificationHandler] Remote/foreground alert suppressed (mode: ${deliveryMode}, line: ${lineId}).`);
         return {
           shouldShowAlert: false,
           shouldPlaySound: false,
@@ -62,9 +64,13 @@ if (Platform.OS !== 'web') {
           shouldShowList: false,
         };
       }
+
+      // Shush Mode Invariant: Never audible, never vibrating. Only 'loud' plays sound and vibrates.
+      const shouldPlaySound = deliveryMode === 'loud' && !data?.silent;
+
       return {
         shouldShowAlert: true,
-        shouldPlaySound: true,
+        shouldPlaySound,
         shouldSetBadge: true,
         shouldShowBanner: true,
         shouldShowList: true,

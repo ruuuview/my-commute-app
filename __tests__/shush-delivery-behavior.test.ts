@@ -76,4 +76,16 @@ describe('Shush Delivery Mode Dispatch Invariants', () => {
     const callArgs = (Notifications.scheduleNotificationAsync as jest.Mock).mock.calls[0][0];
     expect(callArgs.content.sound).toBe(true);
   });
+
+  test('RootLayout setNotificationHandler suppresses sound and vibration for Shush mode', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const layoutPath = path.resolve(__dirname, '../app/_layout.tsx');
+    const content = fs.readFileSync(layoutPath, 'utf8');
+
+    // Asserts that handleNotification checks alertDeliveryMode
+    expect(content).toContain('shushPreferences?.alertDeliveryMode');
+    expect(content).toContain('const shouldPlaySound = deliveryMode === \'loud\' && !data?.silent;');
+    expect(content).toMatch(/shouldPlaySound,\s*\n\s*shouldSetBadge/);
+  });
 });

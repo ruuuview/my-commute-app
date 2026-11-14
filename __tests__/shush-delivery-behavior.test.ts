@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import * as Notifications from 'expo-notifications';
 import { presentDisruptionNotification } from '../services/notifications/dispatch';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
@@ -78,8 +80,6 @@ describe('Shush Delivery Mode Dispatch Invariants', () => {
   });
 
   test('RootLayout setNotificationHandler suppresses sound and vibration for Shush mode', () => {
-    const fs = require('fs');
-    const path = require('path');
     const layoutPath = path.resolve(__dirname, '../app/_layout.tsx');
     const content = fs.readFileSync(layoutPath, 'utf8');
 

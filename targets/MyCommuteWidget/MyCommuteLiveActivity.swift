@@ -555,6 +555,7 @@ private struct LockScreenView: View {
         ContainerRelativeShape()
           .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
       )
+      .activityBackgroundTint(Color.black.opacity(0.35))
       .activitySystemActionForegroundColor(.white)
       .widgetURL(URL(string: "mycommute://reroute?line=\(context.attributes.lineId)"))
   }

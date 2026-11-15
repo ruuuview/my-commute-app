@@ -187,9 +187,9 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
   });
 
   describe('Pass 7: Native Glass & Two-Column Roundel Contract', () => {
-    it('verifies LockScreenView is neutral glass — zero line-color tint, zero blur, 0.5pt white rim', () => {
+    it('verifies LockScreenView uses native neutral glass tint — Color.black.opacity(0.35), zero line-color tint, zero double-material blur, 0.5pt white rim', () => {
       const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
-      expect(liveActivity).not.toContain('.activityBackgroundTint');
+      expect(liveActivity).toContain('.activityBackgroundTint(Color.black.opacity(0.35))');
       expect(liveActivity).not.toContain('LineColor.tint');
       expect(liveActivity).toContain('.activitySystemActionForegroundColor');
       expect(liveActivity).not.toContain('.ultraThinMaterial');

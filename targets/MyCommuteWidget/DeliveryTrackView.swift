@@ -236,12 +236,17 @@ public struct DeliveryTrackView: View {
   }
 
   private var resolvedDisruptionCause: String? {
+    let headline = disruptionHeadline.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     if let reason = state.reason, let cleaned = cleanDisruptionReason(reason) {
-      return cleaned
+      if cleaned.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) != headline {
+        return cleaned
+      }
     }
     if let raw = state.statusText.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
        let cleaned = cleanDisruptionReason(raw) {
-      return cleaned
+      if cleaned.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) != headline {
+        return cleaned
+      }
     }
     return nil
   }
@@ -737,74 +742,136 @@ public struct DeliveryTrackView: View {
 
 // MARK: - Deterministic Cause Cleaner (Zero-Fabrication Invariant)
 /// Normalizes raw TfL disruption sentences into crisp cause phrases:
-/// - Strips line prefix: "Bakerloo Line: "
-/// - Strips causal lead-ins: "Severe delays reported across this line due to an " -> "Urgent track inspection"
-/// - Strips leading articles ("an ", "a ", "the ")
-/// - Cuts at first period; returns nil if remainder is merely a headline or empty.
-public func cleanDisruptionReason(_ raw: String, max: Int = 70) -> String? {
+/// Cleans and formats authentic TfL disruption reasons for Live Activity and Dynamic Island display:
+/// - Strips redundant line prefixes: "Bakerloo Line: ", "Docklands Light Railway: ", "DLR: "
+/// - Strips redundant leading status headlines when followed by separator/parentheses (e.g. "Part Closure (No service...)" -> "No service...")
+/// - Preserves full authentic route bounds, closed stations, and times (does NOT strip "due to" and does NOT cut at the first period)
+/// - Enforces maximum budget of 230 characters with whole-word unicode ellipsis
+public func cleanDisruptionReason(_ raw: String, max: Int = 230) -> String? {
   var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !s.isEmpty else { return nil }
 
-  if let c = s.range(of: #"^[A-Za-z &\-]+ (line|railway|service):\s*"#, options: [.regularExpression, .caseInsensitive]) {
+  if let c = s.range(of: #"^(?:[A-Za-z0-9 &\-]+ (?:line|railway|service)|docklands\s+light\s+railway|dlr|london\s+overground|overground)\s*[:-]\s*"#, options: [.regularExpression, .caseInsensitive]) {
     s.removeSubrange(c)
   }
 
-  for key in [" due to an ", " due to a ", " due to the ", " due to ", " because of "] {
-    if let r = s.range(of: key, options: .caseInsensitive) {
-      s = String(s[r.upperBound...])
-      break
+  let headlines = [
+    "severe delays", "minor delays", "suspended", "part suspended",
+    "part closure", "part closed", "planned closure", "special service", "reduced service",
+    "good service", "service closed", "closed", "closure"
+  ]
+
+  // If the body starts with the status headline followed by separator or parentheses, strip the redundant wrapper
+  for sep in [" (", " - ", " — ", ": "] {
+    for h in headlines {
+      let prefix = h + sep
+      if s.lowercased().hasPrefix(prefix) {
+        var remainder = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        if remainder.hasSuffix(")") {
+          remainder = String(remainder.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if !remainder.isEmpty && !headlines.contains(remainder.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " -—:().,"))) {
+          s = remainder
+          break
+        }
+      }
     }
   }
 
-  for art in ["an ", "a ", "the "] {
-    if s.lowercased().hasPrefix(art) {
-      s.removeFirst(art.count)
-      break
-    }
-  }
-
-  if let dot = s.firstIndex(of: ".") {
-    s = String(s[..<dot])
+  // Strip accidental outer parentheses or quotes
+  if s.hasPrefix("(") && s.hasSuffix(")") {
+    s = String(s.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
   s = s.trimmingCharacters(in: .whitespacesAndNewlines)
   s = s.trimmingCharacters(in: CharacterSet(charactersIn: " -—:()"))
   guard let f = s.first else { return nil }
 
-  let headlines = ["severe delays", "minor delays", "suspended", "part suspended", "special service", "planned closure", "good service"]
-  if headlines.contains(raw.lowercased()) || headlines.contains(s.lowercased()) {
+  let strippedRaw = raw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " -—:().,"))
+  let strippedS = s.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " -—:().,"))
+
+  if headlines.contains(raw.lowercased()) ||
+     headlines.contains(strippedRaw) ||
+     headlines.contains(strippedS) {
     return nil
   }
 
   s = f.uppercased() + s.dropFirst()
-  if s.count > max, let sp = s.prefix(max).lastIndex(of: " ") {
-    s = String(s[..<sp]) + "…"
+  if s.count > max {
+    let trimmed = String(s.prefix(max))
+    if let lastSpace = trimmed.lastIndex(of: " ") {
+      s = String(trimmed[..<lastSpace]) + "…"
+    } else {
+      s = trimmed + "…"
+    }
   }
   return s
 }
 
 public func resolvedDisruptionHeadline(statusSeverity: String, statusText: String, severityTier: Int) -> String {
-  let rawSeverity = statusSeverity.trimmingCharacters(in: .whitespacesAndNewlines)
-  if !rawSeverity.isEmpty && rawSeverity.lowercased() != "good" && rawSeverity.lowercased() != "normal" {
-    if rawSeverity == "severe_delays" { return "Severe Delays" }
-    if rawSeverity == "minor_delays" { return "Minor Delays" }
-    if rawSeverity == "part_suspended" { return "Part Suspended" }
-    if rawSeverity == "suspended" { return "Suspended" }
-    if rawSeverity == "part_closure" { return "Part Closure" }
-    if rawSeverity == "planned_closure" { return "Planned Closure" }
-    if rawSeverity == "reduced_service" { return "Reduced Service" }
-    if rawSeverity == "special_service" { return "Special Service" }
-    return rawSeverity
+  let rawText = statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+  let rawSeverity = statusSeverity.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+
+  // 1. Direct specific severity matches
+  if rawSeverity == "part_closure" { return "Part Closure" }
+  if rawSeverity == "planned_closure" { return "Planned Closure" }
+  if rawSeverity == "part_suspended" { return "Part Suspended" }
+  if rawSeverity == "severe_delays" { return "Severe Delays" }
+  if rawSeverity == "minor_delays" { return "Minor Delays" }
+  if rawSeverity == "reduced_service" { return "Reduced Service" }
+  if rawSeverity == "special_service" { return "Special Service" }
+  if rawSeverity == "good" || rawSeverity == "normal" { return "Good Service" }
+
+  // 2. Check if statusText starts with or contains authentic specific descriptions
+  // (Prevents generic "suspended" from shadowing an authentic "Part Closure" in statusText)
+  let lowerText = rawText.lowercased()
+  if lowerText.starts(with: "part closure") || lowerText.contains("part closure") ||
+     lowerText.starts(with: "part closed") || lowerText.contains("part closed") {
+    return "Part Closure"
   }
-  let raw = statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+  if lowerText.starts(with: "planned closure") || lowerText.contains("planned closure") {
+    return "Planned Closure"
+  }
+  if lowerText.starts(with: "part suspended") || lowerText.contains("part suspended") {
+    return "Part Suspended"
+  }
+  if lowerText.starts(with: "severe delays") || lowerText.contains("severe delays") {
+    return "Severe Delays"
+  }
+  if lowerText.starts(with: "minor delays") || lowerText.contains("minor delays") {
+    return "Minor Delays"
+  }
+  if lowerText.starts(with: "reduced service") || lowerText.contains("reduced service") {
+    return "Reduced Service"
+  }
+  if lowerText.starts(with: "special service") || lowerText.contains("special service") {
+    return "Special Service"
+  }
+  if lowerText.starts(with: "good service") || lowerText == "good" {
+    return "Good Service"
+  }
+
+  // 3. Fall back to rawSeverity if suspended or other
+  if rawSeverity == "suspended" || lowerText.contains("suspended") {
+    return "Suspended"
+  }
+  if rawSeverity == "closed" || lowerText.contains("closed") {
+    return "Closed"
+  }
+
+  // 4. Extract prefix before separators in statusText
   for separator in [" — ", " - ", ": ", " ("] {
-    if let sepRange = raw.range(of: separator) {
-      let candidate = String(raw[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    if let sepRange = rawText.range(of: separator) {
+      let candidate = String(rawText[..<sepRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
       if !candidate.isEmpty { return candidate }
     }
   }
-  if !raw.isEmpty { return raw }
-  return severityTier == 3 ? "Suspended" : severityTier == 1 ? "Minor Delays" : "Severe Delays"
+
+  if !rawText.isEmpty && rawSeverity != "good" && rawSeverity != "normal" {
+    return rawText
+  }
+
+  return severityTier == 3 ? "Suspended" : severityTier == 1 ? "Minor Delays" : severityTier == 0 ? "Good Service" : "Severe Delays"
 }
 
 // MARK: - Dedicated Disruption Bottom View for Dynamic Island Expanded
@@ -830,12 +897,17 @@ public struct DisruptionExpandedBottomView: View {
   }
 
   private var resolvedDisruptionCause: String? {
+    let headline = disruptionHeadline.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
     if let reason = state.reason, let cleaned = cleanDisruptionReason(reason) {
-      return cleaned
+      if cleaned.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) != headline {
+        return cleaned
+      }
     }
     if let raw = state.statusText.trimmingCharacters(in: .whitespacesAndNewlines) as String?,
        let cleaned = cleanDisruptionReason(raw) {
-      return cleaned
+      if cleaned.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) != headline {
+        return cleaned
+      }
     }
     return nil
   }
@@ -861,7 +933,7 @@ public struct DisruptionExpandedBottomView: View {
         Text(cause)
           .font(.system(size: 11.5, weight: .medium))
           .foregroundColor(.white.opacity(0.85))
-          .lineLimit(2)
+          .lineLimit(3)
           .fixedSize(horizontal: false, vertical: true)
       }
     }

@@ -273,4 +273,101 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       expect(serviceTs).not.toMatch(/slice\s*\(\s*0\s*,\s*57\s*\)/);
     });
   });
+
+  describe('Invariant 6: Disruption Reason & Dynamic Island Expanded Elaborated Copy Parity', () => {
+    it('verifies DisruptionExpandedBottomView expands reason copy up to 3 lines (lineLimit 3)', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const bottomViewBlock = deliveryTrackSwift.substring(
+        deliveryTrackSwift.indexOf('struct DisruptionExpandedBottomView')
+      );
+      expect(bottomViewBlock).toContain('.lineLimit(3)');
+      expect(bottomViewBlock).not.toContain('.lineLimit(2)');
+    });
+
+    it('verifies cleanDisruptionReason in Swift does not strip "due to" and does not cut at first period', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const fnMatch = deliveryTrackSwift.match(/func\s+cleanDisruptionReason[\s\S]*?\n\}/);
+      expect(fnMatch).not.toBeNull();
+      const fnBody = fnMatch![0];
+
+      // Must NOT strip "due to"
+      expect(fnBody).not.toContain('" due to an "');
+      expect(fnBody).not.toContain('" due to "');
+
+      // Must NOT truncate at first period
+      expect(fnBody).not.toContain('firstIndex(of: ".")');
+
+      // Must support full lockscreen / Live Activity budget of 230 characters
+      expect(fnBody).toContain('max: Int = 230');
+    });
+
+    it('verifies resolvedDisruptionHeadline prioritizes authentic specific status descriptions', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const fnMatch = deliveryTrackSwift.match(/func\s+resolvedDisruptionHeadline[\s\S]*?\n\}/);
+      expect(fnMatch).not.toBeNull();
+      const fnBody = fnMatch![0];
+
+      expect(fnBody).toContain('"part_closure"');
+      expect(fnBody).toContain('"Part Closure"');
+      expect(fnBody).toContain('"planned_closure"');
+      expect(fnBody).toContain('"Planned Closure"');
+      expect(fnBody).toContain('"part_suspended"');
+      expect(fnBody).toContain('"Part Suspended"');
+
+      // Must explicitly handle "good" / "normal" without falling through to "Severe Delays"
+      expect(fnBody).toContain('"Good Service"');
+      expect(fnBody).toMatch(/rawSeverity\s*==\s*"good"/);
+
+      // Must handle "part closed" synonym
+      expect(fnBody).toContain('"part closed"');
+    });
+
+    it('verifies cleanDisruptionReason in Swift strips London Overground line prefix and normalizes trailing period headlines', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const fnMatch = deliveryTrackSwift.match(/func\s+cleanDisruptionReason[\s\S]*?\n\}/);
+      expect(fnMatch).not.toBeNull();
+      const fnBody = fnMatch![0];
+
+      // Must support London Overground line prefix
+      expect(fnBody).toMatch(/london\s*\\?\+?\s*overground|overground/i);
+
+      // Must normalize punctuation / trailing periods when matching headlines
+      expect(fnBody).toMatch(/CharacterSet\(charactersIn:\s*"[^"]*\.[^"]*"\)/);
+    });
+
+    it('verifies Dynamic Island Expanded leading region strictly guards against "Dlr" casing', () => {
+      const liveActivitySwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/MyCommuteLiveActivity.swift'),
+        'utf8'
+      );
+      const leadingMatch = liveActivitySwift.match(/DynamicIslandExpandedRegion\(\.leading\)[\s\S]*?padding\(\.leading,\s*4\)/);
+      expect(leadingMatch).not.toBeNull();
+      const leadingBody = leadingMatch![0];
+
+      // Leading region must not blindly render raw context.attributes.lineName without DLR canonical check
+      expect(leadingBody).not.toContain('Text(context.attributes.lineName ?? context.state.lineName)');
+    });
+
+    it('verifies LiveActivityService classifies authentic severities: part_closure, planned_closure, part_suspended', () => {
+      const serviceTs = fs.readFileSync(
+        path.resolve(__dirname, '../services/LiveActivityService.ts'),
+        'utf8'
+      );
+      expect(serviceTs).toContain("'part_closure'");
+      expect(serviceTs).toContain("'planned_closure'");
+      expect(serviceTs).toContain("'part_suspended'");
+    });
+  });
 });

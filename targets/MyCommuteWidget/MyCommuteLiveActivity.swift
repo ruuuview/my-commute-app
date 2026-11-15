@@ -109,6 +109,28 @@ struct MyCommuteWidgetBundle: WidgetBundle {
   }
 }
 
+func canonicalExpandedLineDisplayName(lineId: String, lineName: String?) -> String {
+  let norm = lineId.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+  if norm == "dlr" { return "DLR" }
+  if let name = lineName, !name.isEmpty, name.lowercased() != "dlr" {
+    return name
+  }
+  let map: [String: String] = [
+    "bakerloo": "Bakerloo", "central": "Central", "circle": "Circle",
+    "district": "District", "dlr": "DLR", "elizabeth": "Elizabeth",
+    "hammersmith": "Hammersmith & City", "hammersmithcity": "Hammersmith & City",
+    "hammersmith-city": "Hammersmith & City",
+    "jubilee": "Jubilee", "metropolitan": "Metropolitan", "northern": "Northern",
+    "piccadilly": "Piccadilly", "victoria": "Victoria",
+    "waterlooandcity": "Waterloo & City", "waterloocity": "Waterloo & City",
+    "waterloo-city": "Waterloo & City",
+    "overground": "Overground", "liberty": "Liberty", "lioness": "Lioness",
+    "mildmay": "Mildmay", "suffragette": "Suffragette", "weaver": "Weaver",
+    "windrush": "Windrush"
+  ]
+  return map[norm] ?? (lineName ?? lineId.capitalized)
+}
+
 struct MyCommuteLiveActivityWidget: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: MyCommuteLiveActivityAttributes.self) { context in
@@ -121,7 +143,7 @@ struct MyCommuteLiveActivityWidget: Widget {
         DynamicIslandExpandedRegion(.leading) {
           HStack(spacing: 5) {
             AccentBar(lineId: context.attributes.lineId, width: 3.5, height: 13)
-            Text(context.attributes.lineName ?? context.state.lineName)
+            Text(canonicalExpandedLineDisplayName(lineId: context.attributes.lineId, lineName: context.attributes.lineName ?? context.state.lineName))
               .font(.system(size: 13, weight: .bold))
               .foregroundColor(.white)
           }

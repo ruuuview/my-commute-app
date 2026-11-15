@@ -137,7 +137,7 @@ export interface LiveActivityBridgePayload {
   branchKnown: boolean;
   branchName?: string;
   arrivals: { destinationName: string; timeToStationSeconds: number; via?: string; branch?: string }[];
-  statusSeverity?: 'good' | 'minor_delays' | 'severe_delays' | 'suspended';
+  statusSeverity?: 'good' | 'minor_delays' | 'severe_delays' | 'suspended' | 'part_suspended' | 'part_closure' | 'planned_closure';
   statusText: string;
   reason?: string | null;
   severityTier?: number;
@@ -467,15 +467,24 @@ export class LiveActivityService {
 
     // Shush Mode Severity Classification (Section 8)
     let severityTier = 0;
-    let statusSeverity: 'good' | 'minor_delays' | 'severe_delays' | 'suspended' = 'good';
+    let statusSeverity: 'good' | 'minor_delays' | 'severe_delays' | 'suspended' | 'part_suspended' | 'part_closure' | 'planned_closure' = 'good';
     const statusDescription = disruption?.description || (isDisrupted ? 'Severe Delays' : 'Good Service');
 
     if (isDisrupted) {
       const desc = statusDescription.toLowerCase();
-      if (desc.includes('suspended') || desc.includes('closure') || desc.includes('no service') || desc.includes('closed')) {
+      if (desc.includes('part closure') || desc.includes('part closed')) {
+        severityTier = 3;
+        statusSeverity = 'part_closure';
+      } else if (desc.includes('planned closure')) {
+        severityTier = 3;
+        statusSeverity = 'planned_closure';
+      } else if (desc.includes('part suspended')) {
+        severityTier = 2;
+        statusSeverity = 'part_suspended';
+      } else if (desc.includes('suspended') || desc.includes('closure') || desc.includes('no service') || desc.includes('closed')) {
         severityTier = 3;
         statusSeverity = 'suspended';
-      } else if (desc.includes('severe') || desc.includes('part suspended')) {
+      } else if (desc.includes('severe')) {
         severityTier = 2;
         statusSeverity = 'severe_delays';
       } else {
@@ -494,8 +503,25 @@ export class LiveActivityService {
 
     const nextTrainMinutes = Math.max(0, Math.round(arrivals[0].timeToStationSeconds / 60));
 
-    // Raw unsevered TfL reason, pushed as a separate field for the card.
-    const reason = isDisrupted ? ((disruption?.reason ?? '').trim() || null) : null;
+    // Formatted disruption reason for the card using normal notification rules
+    const rawReason = isDisrupted ? ((disruption?.reason ?? '').trim() || null) : null;
+    let reason: string | null = null;
+    if (rawReason) {
+      const cleanCause = rawReason.replace(/^(?:[a-z0-9\s&-]+line|docklands\s+light\s+railway|dlr|london\s+overground|overground)\s*[:-]\s*/i, '').trim();
+      const cleanLower = cleanCause.toLowerCase().replace(/[.,]$/, '').trim();
+      const statusLower = statusDescription.toLowerCase().trim();
+      const genericHeadlines = new Set([
+        'good service', 'minor delays', 'severe delays', 'part suspended',
+        'suspended', 'part closure', 'part closed', 'planned closure',
+        'closure', 'closed', 'service closed', 'reduced service', 'special service',
+      ]);
+      if (cleanCause && cleanLower !== statusLower && !genericHeadlines.has(cleanLower)) {
+        reason = formatDisruptionNotificationBody({
+          statusDescription,
+          cause: cleanCause,
+        });
+      }
+    }
     const nowUnix = Math.floor(Date.now() / 1000);
     const estimatedTransitSec = 12 * 60; // 12m typical leg baseline
     const etaTimestamp = nowUnix + arrivals[0].timeToStationSeconds + estimatedTransitSec;

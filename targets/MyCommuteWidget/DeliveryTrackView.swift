@@ -148,6 +148,46 @@ public struct HighlightedRerouteChip: View {
   }
 }
 
+public func disruptionSeverityColor(tier: Int) -> Color {
+  tier >= 2 ? Color(hex: 0xFF3B30) : Color(hex: 0xFFB000)
+}
+
+public struct DisruptionStatusLabel: View {
+  let state: MyCommuteLiveActivityAttributes.ContentState
+  let iconSize: CGFloat
+
+  public init(state: MyCommuteLiveActivityAttributes.ContentState, iconSize: CGFloat = 16) {
+    self.state = state
+    self.iconSize = iconSize
+  }
+
+  private var labelColor: Color {
+    disruptionSeverityColor(tier: state.severityTier)
+  }
+
+  private var labelText: String {
+    resolvedDisruptionHeadline(
+      statusSeverity: state.statusSeverity,
+      statusText: state.statusText,
+      severityTier: state.severityTier
+    )
+  }
+
+  public var body: some View {
+    HStack(spacing: 5) {
+      Text(labelText)
+        .font(.system(size: 12.5, weight: .semibold))
+        .foregroundColor(labelColor)
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+
+      WhiteDiscStatusIcon(severityTier: state.severityTier, size: iconSize)
+        .accessibilityHidden(true)
+    }
+    .layoutPriority(1)
+  }
+}
+
 public struct DeliveryTrackView: View {
   let attributes: MyCommuteLiveActivityAttributes
   let state: MyCommuteLiveActivityAttributes.ContentState
@@ -194,43 +234,44 @@ public struct DeliveryTrackView: View {
   }
 
   // MARK: - Dedicated Disruption Takeover View (Severity Tier >= 2)
-  // Single-column natural hierarchy: line identity + HighlightedRerouteChip in Row 1,
-  // status icon welded directly with disruption headline in Row 2,
-  // and real TfL cause directly beneath Row 2 when present.
+  // Single-column natural hierarchy:
+  // Top row: Line Identity (AccentBar + ViewThatFits with lineDisplayName and lineShortCode) on left ── Spacer(minLength: 6) ── DisruptionStatusLabel(state: state, iconSize: 18) on right.
+  // Middle: Real TfL cause (resolvedDisruptionCause) with lineLimit(3), .truncationMode(.tail), fixedSize(horizontal: false, vertical: true).
+  // Bottom row: Spacer() on left ── HighlightedRerouteChip(lineId: lineId) on bottom right.
   private var disruptionView: some View {
     VStack(alignment: .leading, spacing: 8) {
-      // Row 1: Line accent bar + canonical line name
+      // Top row: Line accent bar + canonical line name / short code on left, DisruptionStatusLabel on right
       HStack(spacing: 7) {
         AccentBar(lineId: lineId, width: 3.5, height: 14)
           .accessibilityHidden(true)
-        Text(lineDisplayName)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundColor(.white.opacity(0.85))
-          .lineLimit(1)
-        Spacer()
-        HighlightedRerouteChip(lineId: lineId)
+        ViewThatFits(in: .horizontal) {
+          Text(lineDisplayName)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(.white.opacity(0.9))
+            .lineLimit(1)
+          Text(lineShortCode)
+            .font(.system(size: 13, weight: .bold))
+            .foregroundColor(.white.opacity(0.9))
+            .lineLimit(1)
+        }
+        Spacer(minLength: 6)
+        DisruptionStatusLabel(state: state, iconSize: 18)
       }
 
-      // Row 2: Status Icon + Disruption Headline (Together)
-      HStack(spacing: 8) {
-        WhiteDiscStatusIcon(severityTier: state.severityTier, size: 24)
-          .accessibilityHidden(true)
-
-        Text(disruptionHeadline)
-          .font(.system(size: 24, weight: .bold, design: .rounded))
-          .foregroundColor(headlineColor)
-          .lineLimit(1)
-          .minimumScaleFactor(0.75)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-
-      // Row 3: Real TfL cause only — reason field first, zero fake fallback filler.
+      // Middle: Real TfL cause only — reason field first, zero fake fallback filler.
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
           .font(.system(size: 12.5, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
           .lineLimit(3)
+          .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
+      }
+
+      // Bottom row: Spacer on left, reroute chip on bottom right
+      HStack {
+        Spacer()
+        HighlightedRerouteChip(lineId: lineId)
       }
     }
   }
@@ -263,10 +304,6 @@ public struct DeliveryTrackView: View {
     tier == 1 ? Color(hex: 0xFFB000)
       : tier == 0 ? Color(hex: 0xFFB000)
       : Color(hex: 0xFF3B30)
-  }
-
-  private var headlineColor: Color {
-    state.severityTier >= 2 ? Color(hex: 0xFF3B30) : Color(hex: 0xFFB000)
   }
 
   private var disruptionHeadline: String {
@@ -320,6 +357,24 @@ public struct DeliveryTrackView: View {
       "windrush": "Windrush"
     ]
     return map[norm] ?? lineId.capitalized
+  }
+
+  private var lineShortCode: String {
+    let norm = lineId.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+    if norm == "dlr" { return "DLR" }
+    let map: [String: String] = [
+      "bakerloo": "BAK", "central": "CEN", "circle": "CIR",
+      "district": "DIS", "dlr": "DLR", "elizabeth": "ELI",
+      "hammersmith": "H&C", "hammersmithcity": "H&C", "hammersmith-city": "H&C",
+      "jubilee": "JUB", "metropolitan": "MET", "northern": "NOR",
+      "piccadilly": "PIC", "victoria": "VIC",
+      "waterlooandcity": "W&C", "waterloocity": "W&C", "waterloo-city": "W&C",
+      "overground": "OVER",
+      "liberty": "LIB", "lioness": "LIO", "mildmay": "MLD",
+      "suffragette": "SUF", "weaver": "WEA", "windrush": "WND"
+    ]
+    let name = attributes.lineName ?? state.lineName
+    return map[norm] ?? String(name.prefix(4)).uppercased()
   }
 
   // MARK: - Phase 0: Line Picker (Multi-Line Hub)
@@ -884,10 +939,6 @@ public struct DisruptionExpandedBottomView: View {
     self.lineId = lineId
   }
 
-  private var headlineColor: Color {
-    state.severityTier >= 2 ? Color(hex: 0xFF3B30) : Color(hex: 0xFFB000)
-  }
-
   private var disruptionHeadline: String {
     resolvedDisruptionHeadline(
       statusSeverity: state.statusSeverity,
@@ -913,28 +964,21 @@ public struct DisruptionExpandedBottomView: View {
   }
 
   public var body: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      // Row 1: WhiteDiscStatusIcon + status headline welded side-by-side on left
-      HStack(spacing: 8) {
-        WhiteDiscStatusIcon(severityTier: state.severityTier, size: 20)
-          .accessibilityHidden(true)
-
-        Text(disruptionHeadline)
-          .font(.system(size: 15, weight: .bold, design: .rounded))
-          .foregroundColor(headlineColor)
-          .lineLimit(1)
-          .minimumScaleFactor(0.8)
-
-        Spacer()
-      }
-
-      // Row 2: Cause text directly below headline when present
+    VStack(alignment: .leading, spacing: 6) {
+      // Middle: Real TfL cause text
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundColor(.white.opacity(0.85))
+          .font(.system(size: 12, weight: .medium))
+          .foregroundColor(.white.opacity(0.90))
           .lineLimit(3)
+          .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
+      }
+
+      // Bottom row: Spacer on left, reroute chip on bottom right
+      HStack {
+        Spacer()
+        HighlightedRerouteChip(lineId: lineId)
       }
     }
   }

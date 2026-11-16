@@ -69,6 +69,12 @@ extension Font {
 // Shared subviews
 // ============================================================
 
+extension MyCommuteLiveActivityAttributes {
+  var isShushCard: Bool {
+    cardKind == "shush" || (cardKind == nil && originStation.isEmpty && destinationStation.isEmpty)
+  }
+}
+
 struct AccentBar: View {
   let lineId: String
   var width: CGFloat = 3
@@ -88,6 +94,9 @@ struct AccentBar: View {
           if isNorthern {
             RoundedRectangle(cornerRadius: 1)
               .stroke(Color(hex: 0x3A3A42), lineWidth: 0.75)
+          } else {
+            RoundedRectangle(cornerRadius: 1)
+              .stroke(Color.white.opacity(0.45), lineWidth: 0.5)
           }
         }
       )
@@ -150,9 +159,8 @@ struct MyCommuteLiveActivityWidget: Widget {
           .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          let isShushCard = context.attributes.cardKind == "shush" || (context.attributes.cardKind == nil && context.attributes.originStation.isEmpty && context.attributes.destinationStation.isEmpty)
-          if isShushCard || context.state.severityTier >= 2 {
-            HighlightedRerouteChip(lineId: context.attributes.lineId)
+          if context.attributes.isShushCard || context.state.severityTier >= 2 {
+            DisruptionStatusLabel(state: context.state, iconSize: 16)
               .padding(.trailing, 4)
           } else {
             ExpandedStatusPill(context: context)
@@ -160,8 +168,7 @@ struct MyCommuteLiveActivityWidget: Widget {
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          let isShushCard = context.attributes.cardKind == "shush" || (context.attributes.cardKind == nil && context.attributes.originStation.isEmpty && context.attributes.destinationStation.isEmpty)
-          if isShushCard || context.state.severityTier >= 2 {
+          if context.attributes.isShushCard || context.state.severityTier >= 2 {
             DisruptionExpandedBottomView(state: context.state, lineId: context.attributes.lineId)
               .padding(.horizontal, 4)
           } else {
@@ -386,8 +393,7 @@ private struct CompactIslandView: View {
           .accessibilityLabel(countdownAccessibilityLabel)
       }
     } else {
-      let isShushCard = context.attributes.cardKind == "shush" || (context.attributes.cardKind == nil && context.attributes.originStation.isEmpty && context.attributes.destinationStation.isEmpty)
-      if context.state.severityTier >= 2 || isShushCard {
+      if context.state.severityTier >= 2 || context.attributes.isShushCard {
         HStack(spacing: 4.5) {
           AccentBar(lineId: context.attributes.lineId, width: 3.5, height: 11)
           ViewThatFits(in: .horizontal) {

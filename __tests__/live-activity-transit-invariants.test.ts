@@ -216,15 +216,15 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(deliveryTrack).toContain('mycommute://reroute?line=');
     });
 
-    it('verifies disruptionView places HighlightedRerouteChip in Row 1 and welds WhiteDiscStatusIcon with headline in Row 2', () => {
+    it('verifies disruptionView places Line Identity + DisruptionStatusLabel in Top Row and HighlightedRerouteChip in Bottom Row', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
-      expect(deliveryTrack).toMatch(/font\(\.system\(size: 24, weight: \.bold, design: \.rounded\)\)/);
-      // Row 1: Line identity on left, HighlightedRerouteChip on right
-      expect(deliveryTrack).toMatch(/HStack\(spacing: 7\)\s*\{\s*AccentBar[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Spacer\(\)[\s\S]*?HighlightedRerouteChip\(lineId: lineId\)/);
-      // Row 2: WhiteDiscStatusIcon + headline welded side-by-side
-      expect(deliveryTrack).toMatch(/HStack\(spacing: 8\)\s*\{\s*WhiteDiscStatusIcon\(severityTier: state\.severityTier[\s\S]*?Text\(disruptionHeadline\)/);
-      // Row 3: resolvedDisruptionCause directly beneath Row 2
-      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)/);
+      expect(deliveryTrack).toContain('public struct DisruptionStatusLabel: View');
+      // Top row: Line identity (AccentBar + ViewThatFits with lineDisplayName & lineShortCode) on left, DisruptionStatusLabel on right
+      expect(deliveryTrack).toMatch(/HStack\(spacing: 7\)\s*\{\s*AccentBar\(lineId: lineId,\s*width:\s*3\.5,\s*height:\s*14\)[\s\S]*?ViewThatFits\(in: \.horizontal\)[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Text\(lineShortCode\)[\s\S]*?Spacer\(minLength: 6\)[\s\S]*?DisruptionStatusLabel\(state: state,\s*iconSize: 18\)/);
+      // Middle: Real TfL cause with lineLimit(3), truncationMode(.tail), fixedSize
+      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)[\s\S]*?\.lineLimit\(3\)[\s\S]*?\.truncationMode\(\.tail\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/);
+      // Bottom row: Spacer on left, HighlightedRerouteChip on bottom right
+      expect(deliveryTrack).toMatch(/HStack\s*\{\s*Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)\s*\}/);
     });
 
     it('verifies LockScreenView carries the whitelisted reroute deep link via widgetURL', () => {
@@ -240,21 +240,19 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(liveActivity).not.toContain('SOFTEN_THRESHOLD_SECONDS');
     });
 
-    it('verifies DisruptionExpandedBottomView welds WhiteDiscStatusIcon with status headline and places cause directly beneath', () => {
+    it('verifies DisruptionExpandedBottomView renders cause text and places HighlightedRerouteChip at bottom-right', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
       const start = deliveryTrack.indexOf('public struct DisruptionExpandedBottomView');
       const block = deliveryTrack.slice(start);
-      // Bottom region: WhiteDiscStatusIcon + status headline welded side-by-side on left
-      expect(block).toMatch(/HStack\(spacing: \d+\)\s*\{\s*WhiteDiscStatusIcon\(severityTier: state\.severityTier[\s\S]*?Text\(/);
-      // Cause directly beneath
+      // Cause directly in middle
       expect(block).toMatch(/if let cause = resolvedDisruptionCause[\s\S]*?Text\(cause\)/);
-      // Reroute button removed from bottom region (now in DynamicIslandExpandedRegion(.trailing))
-      expect(block).not.toContain('mycommute://reroute');
+      // Reroute chip at bottom-right
+      expect(block).toContain('HighlightedRerouteChip(lineId: lineId)');
     });
 
-    it('verifies DynamicIslandExpandedRegion(.trailing) routes disruptions to HighlightedRerouteChip', () => {
+    it('verifies DynamicIslandExpandedRegion(.trailing) routes disruptions to DisruptionStatusLabel', () => {
       const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
-      expect(liveActivity).toMatch(/DynamicIslandExpandedRegion\(\.trailing\)[\s\S]*?HighlightedRerouteChip\(lineId: context\.attributes\.lineId\)/);
+      expect(liveActivity).toMatch(/DynamicIslandExpandedRegion\(\.trailing\)[\s\S]*?DisruptionStatusLabel\(state: context\.state,\s*iconSize:\s*16\)/);
     });
 
     it('verifies CompactIslandView trailing pill pairs 16pt WhiteDiscStatusIcon with status text', () => {
@@ -299,7 +297,7 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       }
     });
 
-    it('verifies the disruption card renders exactly one Reroute action in Row 1 (legacy bottom reroute and detourSlot deleted)', () => {
+    it('verifies the disruption card renders exactly one Reroute action in bottom row (legacy detourSlot deleted)', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
       const start = deliveryTrack.indexOf('private var disruptionView');
       const end = deliveryTrack.indexOf('private var resolvedDisruptionCause');
@@ -307,6 +305,38 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(block).not.toContain('detourSlot');
       expect((block.match(/HighlightedRerouteChip/g) || []).length).toBe(1);
       expect(block).not.toMatch(/Row 4/);
+    });
+
+    it('verifies disruptionSeverityColor helper correctly maps tier >= 2 to red and tier < 2 to amber', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      expect(deliveryTrack).toContain('public func disruptionSeverityColor(tier: Int) -> Color');
+      expect(deliveryTrack).toMatch(/tier >= 2 \? Color\(hex: 0xFF3B30\) : Color\(hex: 0xFFB000\)/);
+    });
+
+    it('verifies DisruptionStatusLabel is defined as a public struct with layoutPriority(1)', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      expect(deliveryTrack).toContain('public struct DisruptionStatusLabel: View');
+      expect(deliveryTrack).toContain('public init(state: MyCommuteLiveActivityAttributes.ContentState, iconSize: CGFloat = 16)');
+      expect(deliveryTrack).toContain('.layoutPriority(1)');
+    });
+
+    it('verifies AccentBar overlay uses 0.45 white outline', () => {
+      const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
+      expect(liveActivity).toMatch(/RoundedRectangle\(cornerRadius: 1\)\s*\.stroke\(Color\.white\.opacity\(0\.45\), lineWidth: 0\.5\)/);
+    });
+
+    it('verifies MyCommuteLiveActivity provides isShushCard extension on MyCommuteLiveActivityAttributes', () => {
+      const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
+      expect(liveActivity).toContain('extension MyCommuteLiveActivityAttributes');
+      expect(liveActivity).toMatch(/var isShushCard: Bool\s*\{\s*cardKind == "shush" \|\| \(cardKind == nil && originStation\.isEmpty && destinationStation\.isEmpty\)\s*\}/);
+    });
+
+    it('verifies DisruptionExpandedBottomView renders cause with truncationMode(.tail) and bottom-right HighlightedRerouteChip', () => {
+      const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
+      const start = deliveryTrack.indexOf('public struct DisruptionExpandedBottomView');
+      const block = deliveryTrack.slice(start);
+      expect(block).toMatch(/if let cause = resolvedDisruptionCause[\s\S]*?Text\(cause\)[\s\S]*?\.truncationMode\(\.tail\)/);
+      expect(block).toMatch(/HStack\s*\{\s*Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)\s*\}/);
     });
 
     it('verifies the compact island never fabricates a 2m ETA when none is known', () => {

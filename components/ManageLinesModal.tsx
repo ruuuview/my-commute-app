@@ -32,6 +32,7 @@ import { APP_CONFIG } from '../config/app.config';
 import { GLASS } from '../theme/colors';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { usePillSuppression } from '../hooks/usePillSuppression';
+import { syncWatchedLinesToProfile } from '../services/notificationRegistrationService';
 
 const OVERGROUND_BRANCH_IDS = ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush'];
 
@@ -81,6 +82,16 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
   const { width, height: screenHeight } = useWindowDimensions();
   const selectedLines = useUserPreferencesStore(s => s.selectedLines);
   const toggleLine = useUserPreferencesStore(s => s.toggleLine);
+
+  const selectedLinesRef = useRef(selectedLines);
+  selectedLinesRef.current = selectedLines;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  const handleClose = useCallback(() => {
+    void syncWatchedLinesToProfile(selectedLinesRef.current);
+    onCloseRef.current();
+  }, []);
 
   const [apiStatuses, setApiStatuses] = useState<Record<string, { severity: number; description: string }>>({});
   const [loadingStatuses, setLoadingStatuses] = useState(true);
@@ -236,7 +247,7 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
         if (gestureState.dy > 90 || gestureState.vy > 0.4) {
           translateY.value = withTiming(sheetMaxHeight || 600, { duration: 180 }, (finished) => {
             if (finished) {
-              runOnJS(onClose)();
+              runOnJS(handleClose)();
             }
           });
         } else {
@@ -256,13 +267,13 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
       transparent={true}
       presentationStyle="overFullScreen"
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
       <View style={styles.root}>
         {/* Transparent dismissible backdrop — covers the area above the sheet */}
         <Pressable
           style={styles.backdrop}
-          onPress={onClose}
+          onPress={handleClose}
           accessibilityRole="button"
           accessibilityLabel="Dismiss manage lines"
         />
@@ -293,7 +304,7 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
               )}
             </Text>
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               style={({ pressed }) => [styles.donePill, pressed && { opacity: 0.65 }]}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityRole="button"

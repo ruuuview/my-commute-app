@@ -18,7 +18,11 @@ import {
 } from '@expo-google-fonts/space-grotesk';
 import { registerBackgroundFetchAsync, syncGeofencesAsync } from '../services/backgroundTask';
 import { syncToWidget } from '../utils/widgetSync';
-import { syncPushTokenWithBackend } from '../services/notificationRegistrationService';
+import {
+  syncPushTokenWithBackend,
+  syncWatchedLinesToProfile,
+  flushPendingWatchedLinesSync,
+} from '../services/notificationRegistrationService';
 import { scheduleCalendarCommuteAlerts } from '../services/calendarScheduler';
 import * as Notifications from 'expo-notifications';
 import { SessionManager } from '../services/SessionManager';
@@ -204,6 +208,9 @@ export default function RootLayout() {
       void registerBackgroundFetchAsync().catch(() => {
         console.warn('Failed to register background fetch');
       });
+      void flushPendingWatchedLinesSync().catch(() => {
+        console.warn('Failed to flush pending watched lines sync on boot');
+      });
     }
   }, [_hasHydrated]);
 
@@ -261,6 +268,15 @@ export default function RootLayout() {
     }
   }, [_hasHydrated, selectedLines]);
 
+  // Synchronize watched lines directly to POST /api/profile (Poka-Yoke Invariant, zero banner permission dependency)
+  useEffect(() => {
+    if (_hasHydrated) {
+      void syncWatchedLinesToProfile(selectedLines).catch(() => {
+        console.warn('Failed to synchronize watched lines to profile');
+      });
+    }
+  }, [_hasHydrated, selectedLines]);
+
   // Track active background-to-foreground transitions to increment sessionCount
   useEffect(() => {
     let lastBackgroundTime = 0;
@@ -271,6 +287,9 @@ export default function RootLayout() {
       } else if (nextAppState === 'active') {
         void LiveActivityService.flushPendingTokenSync().catch(() => {
           console.warn('Failed to flush pending Live Activity token sync');
+        });
+        void flushPendingWatchedLinesSync().catch(() => {
+          console.warn('Failed to flush pending watched lines sync');
         });
         void SessionManager.checkSessionStatus().catch(() => {
           console.warn('Failed to check session status');

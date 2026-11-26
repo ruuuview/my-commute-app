@@ -29,6 +29,7 @@ import { Stack, useRouter, useLocalSearchParams, useNavigation } from 'expo-rout
 import { useOnboardingStore } from '../../store/onboardingStore';
 import { useUserPreferencesStore } from '../../store/userPreferencesStore';
 import { ensureDeviceIdentity } from '../../services/deviceIdentity';
+import { syncWatchedLinesToProfile } from '../../services/notificationRegistrationService';
 import { track } from '../../services/analyticsService';
 import { resolveTflStopIdForStore } from '../../utils/resolveTflStopId';
 import { TfLStation, FULL_STATIONS, cleanDisplayStationName, sanitiseStationName, searchStations } from '../../data/tflStations';
@@ -324,6 +325,8 @@ export default function StationsScreen() {
   // stack and land on the dashboard (mirrors the old tfl-registration exit).
   const finishOnboarding = useCallback(() => {
     useUserPreferencesStore.getState().completeOnboarding();
+    const currentLines = useUserPreferencesStore.getState().selectedLines;
+    void syncWatchedLinesToProfile(currentLines);
     // Bug #3 fix: create + persist device auth keys so the claims list can
     // actually load. Fire-and-forget — never blocks the 2-screen flow.
     ensureDeviceIdentity().catch(e =>

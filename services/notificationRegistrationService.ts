@@ -130,6 +130,140 @@ export function normalizeLineIds(lines: string[]): string[] {
   ].sort();
 }
 
+// ── Watched Lines Profile Sync (Poka-Yoke Invariant) ───────────────────
+export const WATCHED_LINES_QUEUE_ID = 'watched-lines-queue';
+export const WATCHED_LINES_QUEUE_KEY = 'pending_watched_lines_sync';
+export const WATCHED_LINES_SYNC_TIMEOUT_MS = 10000;
+
+const watchedLinesQueue = createMMKV({ id: WATCHED_LINES_QUEUE_ID });
+
+function removeQueuedWatchedLines(): void {
+  try {
+    watchedLinesQueue.remove(WATCHED_LINES_QUEUE_KEY);
+  } catch {
+    // Ignore queue delete error
+  }
+}
+
+async function postWatchedLinesProfile(
+  lines: string[],
+  userId: string,
+  apiKey: string
+): Promise<{ ok: boolean; status: number }> {
+  const response = await fetchWithTimeout(`${APP_CONFIG.BACKEND_URL}/api/profile`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-user-id': userId,
+      'x-api-key': apiKey,
+    },
+    timeoutMs: WATCHED_LINES_SYNC_TIMEOUT_MS,
+    body: JSON.stringify({ watchedLines: lines }),
+  });
+  return { ok: response.ok, status: response.status };
+}
+
+/**
+ * Synchronize selected lines directly to POST /api/profile.
+ * Decoupled from iOS banner notification permissions (Rule 10/Poka-Yoke Level 1).
+ * Queues to MMKV if offline or device identity is not yet ready.
+ */
+export async function syncWatchedLinesToProfile(
+  lines: string[]
+): Promise<{ synced: boolean; queued: boolean }> {
+  const normalized = normalizeLineIds(lines);
+  try {
+    const { userId, apiKey } = await ensureDeviceIdentity().catch(() => ({
+      userId: undefined as string | undefined,
+      apiKey: undefined as string | undefined,
+    }));
+
+    if (!userId || !apiKey) {
+      watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+      return { synced: false, queued: true };
+    }
+
+    let res = await postWatchedLinesProfile(normalized, userId, apiKey);
+    if (res.status === 401) {
+      const refreshed = await ensureDeviceIdentity(true).catch(() => ({
+        userId: undefined as string | undefined,
+        apiKey: undefined as string | undefined,
+      }));
+      if (refreshed.userId && refreshed.apiKey) {
+        res = await postWatchedLinesProfile(normalized, refreshed.userId, refreshed.apiKey);
+      }
+    }
+
+    if (res.ok) {
+      removeQueuedWatchedLines();
+      return { synced: true, queued: false };
+    }
+
+    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+    return { synced: false, queued: true };
+  } catch {
+    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+    return { synced: false, queued: true };
+  }
+}
+
+/**
+ * Drain queued watched lines after network or device identity recovery.
+ * Bypasses network request if queue is empty (0 network calls).
+ */
+export async function flushPendingWatchedLinesSync(): Promise<boolean> {
+  try {
+    if (!watchedLinesQueue.contains(WATCHED_LINES_QUEUE_KEY)) {
+      return false;
+    }
+    const raw = watchedLinesQueue.getString(WATCHED_LINES_QUEUE_KEY);
+    if (!raw) {
+      removeQueuedWatchedLines();
+      return false;
+    }
+
+    let parsedLines: string[];
+    try {
+      parsedLines = JSON.parse(raw);
+      if (!Array.isArray(parsedLines)) {
+        parsedLines = [];
+      }
+    } catch {
+      parsedLines = [];
+    }
+
+    const normalized = normalizeLineIds(parsedLines);
+    const { userId, apiKey } = await ensureDeviceIdentity().catch(() => ({
+      userId: undefined as string | undefined,
+      apiKey: undefined as string | undefined,
+    }));
+
+    if (!userId || !apiKey) {
+      return false;
+    }
+
+    let res = await postWatchedLinesProfile(normalized, userId, apiKey);
+    if (res.status === 401) {
+      const refreshed = await ensureDeviceIdentity(true).catch(() => ({
+        userId: undefined as string | undefined,
+        apiKey: undefined as string | undefined,
+      }));
+      if (refreshed.userId && refreshed.apiKey) {
+        res = await postWatchedLinesProfile(normalized, refreshed.userId, refreshed.apiKey);
+      }
+    }
+
+    if (res.ok) {
+      removeQueuedWatchedLines();
+      return true;
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 // Lazy load FCM on Android
 let messaging: any = null;
 if (Platform.OS === 'android') {

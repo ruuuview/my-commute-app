@@ -33,7 +33,7 @@ import {
 
 const ENTER_SETTLE_MS = Math.max(
   ENTER_EXPAND_DELAY + (EXPAND_SPRING.duration ?? 0),
-  ENTER_REVEAL_DELAY + (REVEAL_SPRING.duration ?? 0),
+  ENTER_REVEAL_DELAY + 180,
 );
 
 const useNotificationTimeline = ({
@@ -143,7 +143,7 @@ const useNotificationTimeline = ({
     );
     reveal.value = withDelay(
       ENTER_REVEAL_DELAY,
-      withSpring(1, REVEAL_SPRING),
+      withTiming(1, { duration: 180 }),
     );
   }, [session, drop, expand, reveal, tint, reduceMotion]);
 

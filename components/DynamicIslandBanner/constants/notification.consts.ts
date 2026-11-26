@@ -31,16 +31,16 @@ const CONTENT_MIN_SCALE = 0.92;
 const BLUR_INTENSITY = 64;
 const SHADOW_DY = 10;
 const SHADOW_BLUR = 16;
-// Staggered entry and exit timings - slow, luxurious fluid dynamic goo drop and morph (no dead slab)
+// Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography)
 const ENTER_TINT_DELAY = 80;
-const ENTER_EXPAND_DELAY = 220;
-const ENTER_REVEAL_DELAY = 300;
+const ENTER_EXPAND_DELAY = 160;
+const ENTER_REVEAL_DELAY = 220;
 const EXIT_COLLAPSE_DELAY = 80;
 const EXIT_DROP_DELAY = 260;
 const AUTO_DISMISS = 6000;
 const SWIPE_DISTANCE = -18;
 const SWIPE_VELOCITY = -420;
-const ENTRY_DURATION_MS = 1100;
+const ENTRY_DURATION_MS = 750;
 const EXIT_DURATION_MS = 750;
 const SPECULAR_RIM_FADE_IN_MS = 120;
 
@@ -49,7 +49,7 @@ const GLASS_IN_START = 0.4;    // surface appears under the droplet…
 const GLASS_IN_END = 0.6;      // …fully in by 60% width (goo hands off)
 const INK_CLEAR_START = 0.35;  // black starts clearing…
 const INK_CLEAR_END = 0.95;    // …clear by 95% width
-const BODY_START = 0.9;        // text and rim wait for 90% width
+const BODY_START = 0.65;       // text and rim fade in gradually as card opens
 
 export {
   AUTO_DISMISS,

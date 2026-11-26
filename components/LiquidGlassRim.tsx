@@ -203,31 +203,33 @@ export function LiquidGlassRim({
   originX = 0.35,
 }: LiquidGlassRimProps): React.JSX.Element | null {
   const reduce = useLiveReducedMotion();
-  const t = useSharedValue(0);
+  const t = useSharedValue(-1);
   const rim = PixelRatio.roundToNearestPixel(rimWidth);
 
-  // Mount-time animation start
+  // Start immediately on mount only if no reveal timeline controls it
   useEffect(() => {
     if (reduce) {
       t.value = -1;
       return;
     }
-    cancelAnimation(t);
-    t.value = 0;
-    t.value = withRepeat(
-      withTiming(CYCLE, {
-        duration: CYCLE * lifetime * 1000,
-        easing: Easing.linear,
-      }),
-      -1,
-      false
-    );
+    if (!reveal) {
+      cancelAnimation(t);
+      t.value = 0;
+      t.value = withRepeat(
+        withTiming(CYCLE, {
+          duration: CYCLE * lifetime * 1000,
+          easing: Easing.linear,
+        }),
+        -1,
+        false
+      );
+    }
     return () => {
       cancelAnimation(t);
     };
-  }, [reduce, lifetime, t]);
+  }, [reduce, lifetime, reveal, t]);
 
-  // Re-align on reveal without calling cross-thread JS functions
+  // Defer shader loop until reveal >= 0.7 so Gooey Skia pass finishes first
   useAnimatedReaction(
     () => (reveal ? reveal.value : 1),
     (v, prev) => {
@@ -244,6 +246,9 @@ export function LiquidGlassRim({
           -1,
           false
         );
+      } else if (v < 0.7 && p >= 0.7) {
+        cancelAnimation(t);
+        t.value = -1;
       }
     },
     [reduce, lifetime]

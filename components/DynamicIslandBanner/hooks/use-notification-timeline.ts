@@ -4,7 +4,6 @@ import {
   DROP_SPRING,
   EXPAND_SPRING,
   RETURN_SPRING,
-  REVEAL_SPRING,
   TINT_SPRING,
 } from '../conf/springs';
 import {

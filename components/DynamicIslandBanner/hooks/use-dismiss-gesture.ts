@@ -27,6 +27,7 @@ const useDismissGesture = ({
 }: IUseDismissGesture) => {
   return useMemo(() => {
     const pan = Gesture.Pan()
+      .minDistance(10)
       .onBegin(() => {
         if (onPause) {
           runOnJS(onPause)();

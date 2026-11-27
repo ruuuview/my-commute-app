@@ -23,8 +23,11 @@
 //    active does not count as shown).
 
 import { useEffect } from 'react';
+import { AppState, Linking } from 'react-native';
 import { showMorphPill, usePillStore } from '../store/pillStore';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
+import { useLineDataStore } from '../store/lineDataStore';
+import { getSeverityLabel } from '../utils/getSeverityColor';
 import {
   getPermissionEntry,
   getPrimerRequest,
@@ -90,47 +93,97 @@ function pickPrimerKey(missing: PrimerKey[]): PrimerKey | null {
   return last?.key === missing[0] ? missing[1] : missing[0];
 }
 
-function evaluate(): void {
-  const pillStore = usePillStore.getState();
-  const userPrefs = useUserPreferencesStore.getState();
+/** Maximum active primer dismissals before permanently stopping. */
+export const MAX_PRIMER_DISMISSALS = 3;
 
-  // Enforce lifetime 2-ask limit
-  if ((userPrefs.primerPillPresentationCount || 0) >= 2) {
+/** Escalating backoff windows after 1st and 2nd dismissals. */
+export const FIRST_DISMISSAL_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+export const SECOND_DISMISSAL_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * True when any watched line (`selectedLines`) has an active delay or closure.
+ * Used to wake up a primer early during the 24h / 7d cooldown windows.
+ */
+function hasActiveWatchedDisruption(): boolean {
+  const selectedLines = useUserPreferencesStore.getState().selectedLines ?? [];
+  if (selectedLines.length === 0) return false;
+  const linesMap = useLineDataStore.getState().lines ?? {};
+  return selectedLines.some((lineId) => {
+    const line = linesMap[lineId] ?? linesMap[lineId.toLowerCase()];
+    if (!line) return false;
+    return getSeverityLabel(line.status_severity, line.status) !== 'good';
+  });
+}
+
+export function canShowPrimerNow(nowMs: number = Date.now()): boolean {
+  const userPrefs = useUserPreferencesStore.getState();
+  const count = userPrefs.primerPillPresentationCount || 0;
+
+  if (count >= MAX_PRIMER_DISMISSALS) {
+    return false;
+  }
+  if (count === 0) {
+    return true;
+  }
+
+  // Disruption wake-up: bypass 24h/7d cooldown if any watched line is disrupted
+  if (hasActiveWatchedDisruption()) {
+    return true;
+  }
+
+  const lastDismissedAt = userPrefs.primerPillLastDismissedAt;
+  if (lastDismissedAt == null) {
+    return true;
+  }
+
+  const cooldownMs =
+    count === 1 ? FIRST_DISMISSAL_COOLDOWN_MS : SECOND_DISMISSAL_COOLDOWN_MS;
+  return nowMs - lastDismissedAt >= cooldownMs;
+}
+
+export function evaluate(): void {
+  const pillStore = usePillStore.getState();
+  const missing = missingKeys();
+
+  // Nothing missing: retire a stale primer pill so it disappears once granted.
+  if (missing.length === 0) {
+    if (pillStore.active?.kind === 'primer') {
+      pillStore.clearPill();
+    }
     return;
   }
 
-  const missing = missingKeys();
+  if (!canShowPrimerNow()) {
+    return;
+  }
 
   const key = getPrimerRequest() === null ? pickPrimerKey(missing) : null;
   if (key) {
     const pillId = `primer-${key}`;
     const reason = key === 'locationAlways' ? 'location' : 'notifications';
+    const handleTap = () => {
+      useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
+      if (getPrimerRequest() !== null) return;
+      void requestPermission(key, PILL_TRIGGER).then((decision) => {
+        if (decision === 'deferred' || decision === 'denied') {
+          void Linking.openSettings();
+        }
+      });
+    };
     showMorphPill(reason, {
-      onAction: () => {
-        useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
-        if (getPrimerRequest() !== null) return;
-        void requestPermission(key, PILL_TRIGGER);
-      },
-      onPress: () => {
-        useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
-        if (getPrimerRequest() !== null) return;
-        void requestPermission(key, PILL_TRIGGER);
-      },
+      onAction: handleTap,
+      onPress: handleTap,
       onDismiss: () => {
-        // Natural full display timeout (5s) without preemption consumes 1 ask
-        useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
+        // Foreground-only accounting: only record dismissal while app is active
+        if (AppState.currentState === 'active') {
+          useUserPreferencesStore.getState().recordPrimerPillDismissal();
+        }
       },
     });
     // Record only if the request actually landed
     if (usePillStore.getState().active?.id === pillId) {
       pillStore.recordPrimerShown(key);
     }
-    return;
-  }
-
-  // Nothing missing: retire a stale primer pill so it disappears once granted.
-  if (missing.length === 0 && pillStore.active?.kind === 'primer') {
-    pillStore.clearPill();
   }
 }
 
@@ -148,11 +201,15 @@ export function usePrimerPill(): void {
       evaluate();
     });
     const unsubscribePrimer = subscribePrimer(() => evaluate());
+    const unsubscribeLines = useLineDataStore.subscribe(() => {
+      evaluate();
+    });
 
     return () => {
       clearTimeout(timer);
       unsubscribeStatus();
       unsubscribePrimer();
+      unsubscribeLines();
     };
   }, []);
 }

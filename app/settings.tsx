@@ -168,6 +168,13 @@ export default function SettingsScreen() {
     if (hapticsEnabled) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
+    const triggerPermission = () => {
+      void requestPermission('notifications', 'settings_test_primer').then((decision) => {
+        if (decision === 'deferred' || decision === 'denied') {
+          void Linking.openSettings();
+        }
+      });
+    };
     usePillStore.getState().requestPill({
       id: `test-primer-notifications-${Date.now()}`,
       kind: 'primer',
@@ -177,7 +184,9 @@ export default function SettingsScreen() {
       message: 'Get notified before delays hit your commute',
       actionLabel: 'Enable',
       accent: '#0A84FF',
-      durationMs: 5000,
+      durationMs: null,
+      onAction: triggerPermission,
+      onPress: triggerPermission,
     });
   }, [hapticsEnabled]);
 
@@ -185,6 +194,13 @@ export default function SettingsScreen() {
     if (hapticsEnabled) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
+    const triggerPermission = () => {
+      void requestPermission('locationAlways', 'settings_test_primer').then((decision) => {
+        if (decision === 'deferred' || decision === 'denied') {
+          void Linking.openSettings();
+        }
+      });
+    };
     usePillStore.getState().requestPill({
       id: `test-primer-locationAlways-${Date.now()}`,
       kind: 'primer',
@@ -194,7 +210,9 @@ export default function SettingsScreen() {
       message: 'Auto-track your train on Lock Screen at the station',
       actionLabel: 'Enable',
       accent: '#0A84FF',
-      durationMs: 5000,
+      durationMs: null,
+      onAction: triggerPermission,
+      onPress: triggerPermission,
     });
   }, [hapticsEnabled]);
 

@@ -113,7 +113,7 @@ export function showMorphPill(
     tier: 'standard',
     shortLine: 'ALERTS',
     actionLabel: 'Enable',
-    durationMs: 5000,
+    durationMs: null,
     onAction: callbacks?.onAction,
     onPress: callbacks?.onPress,
     onDismiss: callbacks?.onDismiss,

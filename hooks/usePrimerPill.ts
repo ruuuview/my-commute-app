@@ -188,25 +188,53 @@ export function evaluate(): void {
 }
 
 /** Initial grace period on app launch before evaluating ambient primer pills. */
-const APP_LAUNCH_GRACE_DELAY_MS = 20_000;
+export const APP_LAUNCH_GRACE_DELAY_MS = 20_000;
+
+/**
+ * Module-level boot timestamp. Set once when PillTriggers mounts (after
+ * onboarding completes). The 20s grace period is enforced inside evaluate()
+ * so that store subscriptions (lineDataStore, permissionOrchestrator) that
+ * fire during early boot cannot bypass the timer.
+ */
+let bootTimestampMs = 0;
+
+/** True once the 20s grace timer has explicitly fired. */
+let graceElapsed = false;
+
+/** Reset boot state — exported for tests. */
+export function _resetBootGrace(): void {
+  bootTimestampMs = 0;
+  graceElapsed = false;
+}
 
 export function usePrimerPill(): void {
   useEffect(() => {
+    // Record mount time and reset grace flag for this cold start
+    bootTimestampMs = Date.now();
+    graceElapsed = false;
+
     // Let the app open and settle cleanly — 20 seconds dashboard presence
     const timer = setTimeout(() => {
+      graceElapsed = true;
       evaluate();
     }, APP_LAUNCH_GRACE_DELAY_MS);
 
     const unsubscribeStatus = usePermissionOrchestrator.subscribe(() => {
+      if (!graceElapsed) return; // Enforce 20s grace
       evaluate();
     });
-    const unsubscribePrimer = subscribePrimer(() => evaluate());
+    const unsubscribePrimer = subscribePrimer(() => {
+      if (!graceElapsed) return; // Enforce 20s grace
+      evaluate();
+    });
     const unsubscribeLines = useLineDataStore.subscribe(() => {
+      if (!graceElapsed) return; // Enforce 20s grace
       evaluate();
     });
 
     return () => {
       clearTimeout(timer);
+      graceElapsed = false;
       unsubscribeStatus();
       unsubscribePrimer();
       unsubscribeLines();

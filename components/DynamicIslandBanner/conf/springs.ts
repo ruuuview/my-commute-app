@@ -1,11 +1,17 @@
 // Vendored from rit3zh/expo-dynamic-notifications @ 5de059a (MIT License). Imports rewritten from @/ alias to relative paths.
-import { ENTRY_DURATION_MS, EXIT_DURATION_MS } from '../constants/notification.consts';
+import { EXIT_DURATION_MS } from '../constants/notification.consts';
 import type { WithSpringConfig } from "react-native-reanimated";
 
-const DROP_SPRING: WithSpringConfig = {
-  duration: ENTRY_DURATION_MS,
-  dampingRatio: 0.92,
-};
+// Entry drop: a timing curve, not a spring. The old spring
+// (duration 1150, dampingRatio 0.92) covered ~67% of the distance in the
+// first 250ms and then crawled for the rest, which read as a sudden plunge.
+// This cubic is slow at the start, steady through the middle, and settles
+// exactly on target at the end of the duration.
+//
+// The easing function itself is built in the consumer so this module stays
+// free of reanimated value imports (partially mocked suites can import it).
+export const DROP_DURATION_MS = 950;
+export const DROP_CURVE: [number, number, number, number] = [0.6, 0, 0.3, 1];
 
 const EXPAND_SPRING: WithSpringConfig = {
   duration: 800,
@@ -45,7 +51,6 @@ const DRAG_SPRING: WithSpringConfig = {
 export {
   COLLAPSE_SPRING,
   DRAG_SPRING,
-  DROP_SPRING,
   EXPAND_SPRING,
   FADE_SPRING,
   RETURN_SPRING,

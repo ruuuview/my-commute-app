@@ -2,7 +2,6 @@ import { usePillStore } from '../store/pillStore';
 import { usePillSuppressionStore } from '../store/pillSuppressionStore';
 import { GLASS } from '../theme/colors';
 import {
-  ENTRY_DURATION_MS,
   EXIT_DURATION_MS,
   SPECULAR_RIM_FADE_IN_MS,
 } from '../components/DynamicIslandBanner/constants/notification.consts';
@@ -14,7 +13,6 @@ describe('Dynamic Island visual tokens', () => {
   });
 
   it('keeps hardware GlassView constants and specifies independently timed rim and shell motion', () => {
-    expect(ENTRY_DURATION_MS).toBe(1150);
     expect(EXIT_DURATION_MS).toBe(750);
     expect(SPECULAR_RIM_FADE_IN_MS).toBe(120);
   });

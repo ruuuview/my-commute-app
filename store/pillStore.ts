@@ -69,7 +69,7 @@ interface PillState {
    * not persisted.
    */
   primerLastShown: { key: string; at: number } | null;
-  recordPrimerShown: (key: string) => void;
+  recordPrimerShown: (key: string, at?: number) => void;
   requestPill: (req: PillRequest) => void;
   clearPill: () => void;
 }
@@ -77,7 +77,18 @@ interface PillState {
 export const usePillStore = create<PillState>()((set, get) => ({
   active: null,
   primerLastShown: null,
-  recordPrimerShown: (key) => set({ primerLastShown: { key, at: Date.now() } }),
+  recordPrimerShown: (key, at) => {
+    const timestamp = at ?? Date.now();
+    set({ primerLastShown: { key, at: timestamp } });
+    try {
+      // Mirror to userPreferencesStore so the rotation state survives cold start
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { useUserPreferencesStore } = require('./userPreferencesStore');
+      useUserPreferencesStore.getState().recordPrimerShown?.(key, timestamp);
+    } catch {
+      // isolated test environments without userPreferencesStore
+    }
+  },
   requestPill: (req) => {
     if (usePillSuppressionStore.getState().isSuppressed) return;
     const { active } = get();

@@ -1,7 +1,8 @@
 // Vendored from rit3zh/expo-dynamic-notifications @ 5de059a (MIT License). Imports rewritten from @/ alias to relative paths.
 import {
   COLLAPSE_SPRING,
-  DROP_SPRING,
+  DROP_CURVE,
+  DROP_DURATION_MS,
   EXPAND_SPRING,
   RETURN_SPRING,
   TINT_SPRING,
@@ -23,6 +24,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelAnimation,
+  Easing,
   runOnJS,
   useSharedValue,
   withDelay,
@@ -134,7 +136,10 @@ const useNotificationTimeline = ({
       return;
     }
 
-    drop.value = withSpring(1, DROP_SPRING);
+    drop.value = withTiming(1, {
+      duration: DROP_DURATION_MS,
+      easing: Easing.bezier(...DROP_CURVE),
+    });
     tint.value = withDelay(ENTER_TINT_DELAY, withSpring(1, TINT_SPRING));
     expand.value = withDelay(
       ENTER_EXPAND_DELAY,

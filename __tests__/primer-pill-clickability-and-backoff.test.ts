@@ -5,17 +5,24 @@ import { usePillStore, showMorphPill } from '../store/pillStore';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { useLineDataStore } from '../store/lineDataStore';
 import { usePermissionOrchestrator } from '../store/permissionOrchestrator';
+import {
+  _resetForegroundClock,
+  FIRST_DISMISSAL_COOLDOWN_MS,
+} from '../hooks/usePrimerPill';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
 
 describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
+    _resetForegroundClock();
     usePillStore.getState().clearPill();
     usePillStore.setState({ primerLastShown: null });
     useUserPreferencesStore.setState({
       primerPillPresentationCount: 0,
       primerPillLastDismissedAt: null,
+      primerLastShown: null,
       selectedLines: ['victoria'],
     } as any);
     useLineDataStore.getState().clearStore();
@@ -133,25 +140,26 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       expect(updated.primerPillLastDismissedAt).toBeLessThanOrEqual(after);
     });
 
-    it('enforces 24h backoff after 1st dismissal, 7d after 2nd, and permanent stop at 3rd', () => {
+    it('enforces 1h backoff after 1st dismissal, 7d after 2nd, and permanent stop at 3rd', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { evaluate, MAX_PRIMER_DISMISSALS } = require('../hooks/usePrimerPill');
       expect(MAX_PRIMER_DISMISSALS).toBe(3);
+      expect(FIRST_DISMISSAL_COOLDOWN_MS).toBe(HOUR_MS);
 
       const now = Date.now();
 
-      // count = 1, dismissed 23h ago -> blocked
+      // count = 1, dismissed 59m ago -> blocked
       useUserPreferencesStore.setState({
         primerPillPresentationCount: 1,
-        primerPillLastDismissedAt: now - 23 * 60 * 60 * 1000,
+        primerPillLastDismissedAt: now - 59 * 60 * 1000,
       } as any);
       evaluate();
       expect(usePillStore.getState().active).toBeNull();
 
-      // count = 1, dismissed 24h + 1s ago -> allowed
+      // count = 1, dismissed 61m ago -> allowed
       useUserPreferencesStore.setState({
         primerPillPresentationCount: 1,
-        primerPillLastDismissedAt: now - DAY_MS - 1000,
+        primerPillLastDismissedAt: now - HOUR_MS - 60 * 1000,
       } as any);
       evaluate();
       expect(usePillStore.getState().active?.kind).toBe('primer');
@@ -187,7 +195,99 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       expect(usePillStore.getState().active).toBeNull();
     });
 
-    it('bypasses 24h/7d cooldown on watched line disruption when count < 3, but NEVER bypasses count >= 3 or granted state', () => {
+    it('re-arms the first primer on the next app open, even inside the hour', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+
+      // Same session: foreground clock is older than the dismissal -> still cooling down.
+      noteAppForeground(now - 10 * 60 * 1000);
+      useUserPreferencesStore.setState({
+        primerPillPresentationCount: 1,
+        primerPillLastDismissedAt: now - 5 * 60 * 1000,
+      } as any);
+      evaluate();
+      expect(usePillStore.getState().active).toBeNull();
+
+      // User closed and reopened the app -> new foreground boundary wins over the 1h window.
+      noteAppForeground(now);
+      evaluate();
+      expect(usePillStore.getState().active?.kind).toBe('primer');
+    });
+
+    it('does not let a new app open bypass the 7d window after the 2nd dismissal', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+
+      noteAppForeground(now - 10 * 60 * 1000);
+      useUserPreferencesStore.setState({
+        primerPillPresentationCount: 2,
+        primerPillLastDismissedAt: now - 5 * 60 * 1000,
+      } as any);
+      evaluate();
+      expect(usePillStore.getState().active).toBeNull();
+
+      noteAppForeground(now);
+      evaluate();
+      expect(usePillStore.getState().active).toBeNull();
+    });
+
+    it('stamps the launch boundary once per process, so a PillTriggers remount cannot clear the cooldown', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const {
+        noteLaunchForeground,
+        _getForegroundClockForTests,
+      } = require('../hooks/usePrimerPill');
+
+      noteLaunchForeground(1000);
+      noteLaunchForeground(5000);
+      expect(_getForegroundClockForTests()).toBe(1000);
+    });
+
+    it('re-arms only on a real background -> active return, never on inactive (Control Center / system dialog)', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const {
+        noteAppForeground,
+        noteAppStateChange,
+        _getForegroundClockForTests,
+      } = require('../hooks/usePrimerPill');
+
+      noteAppForeground(1000);
+      noteAppStateChange('inactive');
+      noteAppStateChange('active');
+      expect(_getForegroundClockForTests()).toBe(1000);
+
+      noteAppStateChange('background');
+      noteAppStateChange('active');
+      expect(_getForegroundClockForTests()).toBeGreaterThan(1000);
+    });
+
+    it('wires the AppState listener and the launch latch inside the hook', () => {
+      const hookSrc = fs.readFileSync(
+        path.resolve(__dirname, '../hooks/usePrimerPill.ts'),
+        'utf8'
+      );
+      expect(hookSrc).toMatch(
+        /AppState\.addEventListener\(\s*'change',\s*noteAppStateChange,?\s*\)/
+      );
+      expect(hookSrc).toContain('noteLaunchForeground();');
+    });
+
+    it('never locks the commuter out when the wall clock moves backwards', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+
+      useUserPreferencesStore.setState({
+        primerPillPresentationCount: 1,
+        primerPillLastDismissedAt: now + HOUR_MS,
+      } as any);
+      evaluate();
+      expect(usePillStore.getState().active?.kind).toBe('primer');
+    });
+
+    it('bypasses 1h/7d cooldown on watched line disruption when count < 3, but NEVER bypasses count >= 3 or granted state', () => {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { evaluate } = require('../hooks/usePrimerPill');
       const now = Date.now();
@@ -339,6 +439,163 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       pillStoreModule.dismissActivePillIfMatching('primer-notifications');
       expect(newOnDismiss).not.toHaveBeenCalled();
       expect(usePillStore.getState().active?.id).toBe('disruption-victoria');
+    });
+  });
+
+  describe('E. Second permission rotation cooldown: 1h OR next app open', () => {
+    it('blocks second permission within 1 hour in the same session', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+
+      noteAppForeground(now);
+      // Both permissions missing: notifications and locationAlways
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // First evaluation shows notifications primer
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+
+      // Clear the visual pill (e.g. user dismissed or timed out without setting lockout)
+      usePillStore.getState().clearPill();
+
+      // Within 1 hour in same session (30 mins later)
+      jest.spyOn(Date, 'now').mockReturnValue(now + 30 * 60 * 1000);
+      evaluate();
+      // Second permission must NOT show yet — quiet in same session
+      expect(usePillStore.getState().active).toBeNull();
+    });
+
+    it('triggers second permission after 1 hour in the same session', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground, ROTATION_COOLDOWN_MS } = require('../hooks/usePrimerPill');
+      expect(ROTATION_COOLDOWN_MS).toBe(HOUR_MS);
+      const now = Date.now();
+
+      noteAppForeground(now);
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // First evaluation shows notifications
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+      usePillStore.getState().clearPill();
+
+      // 61 minutes later in the same session
+      jest.spyOn(Date, 'now').mockReturnValue(now + 61 * 60 * 1000);
+      evaluate();
+      // Second permission (locationAlways) triggers!
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
+    });
+
+    it('triggers second permission on next app open even within the 1-hour window', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+
+      noteAppForeground(now);
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // First evaluation shows notifications
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+      usePillStore.getState().clearPill();
+
+      // 5 minutes later, user returns to app (new app open / session)
+      const reopenTime = now + 5 * 60 * 1000;
+      jest.spyOn(Date, 'now').mockReturnValue(reopenTime);
+      noteAppForeground(reopenTime);
+
+      evaluate();
+      // Next app open bypasses the 1h window and triggers the second permission!
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
+    });
+
+    it('persists primerLastShown in userPreferencesStore and triggers second permission on cold start', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteLaunchForeground, _resetForegroundClock } = require('../hooks/usePrimerPill');
+      const pastTime = Date.now() - 10 * 60 * 1000;
+
+      // Simulate state after previous session: userPreferencesStore persisted primerLastShown
+      _resetForegroundClock();
+      usePillStore.setState({ primerLastShown: null }); // In-memory pillStore was lost on process kill
+      useUserPreferencesStore.setState({
+        primerLastShown: { key: 'notifications', at: pastTime },
+        primerPillPresentationCount: 0,
+        primerPillLastDismissedAt: null,
+      } as any);
+
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // Cold start: launch boundary stamped now
+      const coldStartTime = Date.now();
+      noteLaunchForeground(coldStartTime);
+
+      evaluate();
+      // On cold start, it recovers past shown key from userPreferencesStore and shows the second permission!
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
+    });
+
+    it('alternates back to first permission on subsequent app open', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      let currentTime = 100000;
+      jest.spyOn(Date, 'now').mockImplementation(() => currentTime);
+
+      noteAppForeground(currentTime);
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // Session 1: notifications shown
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+      usePillStore.getState().clearPill();
+
+      // Session 2: locationAlways shown
+      currentTime += 2 * 60 * 1000;
+      noteAppForeground(currentTime);
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
+      usePillStore.getState().clearPill();
+
+      // Session 3: alternates back to notifications
+      currentTime += 2 * 60 * 1000;
+      noteAppForeground(currentTime);
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
     });
   });
 });

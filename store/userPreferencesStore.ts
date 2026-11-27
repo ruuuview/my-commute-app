@@ -337,8 +337,11 @@ export interface UserPreferencesState {
   // Primer pill presentation counter & escalating backoff (max 3 lifetime dismissals)
   primerPillPresentationCount: number;
   primerPillLastDismissedAt: number | null;
+  primerLastShown: { key: string; at: number } | null;
   incrementPrimerPillPresentationCount: () => void;
   recordPrimerPillDismissal: () => void;
+  recordPrimerShown: (key: string, at?: number) => void;
+  clearPrimerShown: () => void;
   // Intent pill dismiss-learning (Phase 3). Persisted so learning survives
   // restarts. Rules live in utils/intentPillPolicy.ts.
   intentPillDismissals: number[]; // epoch ms of shown-but-untapped intent pills
@@ -349,7 +352,7 @@ export interface UserPreferencesState {
   clearIntentPillLearning: () => void;
 }
 
-const initialState: Omit<UserPreferencesState, 'setHasHydrated' | 'setCalendarGranted' | 'setNotificationsGranted' | 'setLocationGranted' | 'setEntitlementActive' | 'setLastHandledColdBootNotificationId' | 'completeOnboarding' | 'toggleLine' | 'pinStation' | 'unpinStation' | 'reorderLines' | 'reorderStations' | 'resetOnboarding' | 'setLastKnown' | 'addRecentSearch' | 'clearRecentSearches' | 'toggleStationFilter' | 'setHapticsEnabled' | 'toggleLineNotification' | 'toggleStationNotification' | 'confirmLabels' | 'dismissConfirmationCard' | 'setStationRole' | 'setArrivalNotificationsEnabled' | 'setArrivalSnoozeExpiry' | 'setTflRegistered' | 'setTflAccountStatus' | 'markClaimSubmittedLocally' | 'dismissClaimLocally' | 'pruneLocalClaimRecords' | 'setSimulatedClaimActive' | 'setAlertHoursMode' | 'setAlertHours' | 'setSevereBypassAlertHours' | 'setAlertDeliveryMode' | 'setShushActivation' | 'setShushSchedule' | 'setTimeSensitiveGranted' | 'setTimeSensitiveStatus' | 'setHasCompletedShushOnboarding' | 'updateShushRuntimeState' | 'setDeviceCapabilities' | 'recordIntentPillDismissal' | 'recordIntentPillFired' | 'clearIntentPillLearning' | 'setManualShushToday' | 'clearManualShush' | 'silenceLineToday' | 'isLineSilencedToday' | 'unsilenceLineToday' | 'isShushActiveForToday' | 'recordShushPillShown' | 'setAssumptionRevealed' | 'incrementPrimerPillPresentationCount' | 'recordPrimerPillDismissal'> = {
+const initialState: Omit<UserPreferencesState, 'setHasHydrated' | 'setCalendarGranted' | 'setNotificationsGranted' | 'setLocationGranted' | 'setEntitlementActive' | 'setLastHandledColdBootNotificationId' | 'completeOnboarding' | 'toggleLine' | 'pinStation' | 'unpinStation' | 'reorderLines' | 'reorderStations' | 'resetOnboarding' | 'setLastKnown' | 'addRecentSearch' | 'clearRecentSearches' | 'toggleStationFilter' | 'setHapticsEnabled' | 'toggleLineNotification' | 'toggleStationNotification' | 'confirmLabels' | 'dismissConfirmationCard' | 'setStationRole' | 'setArrivalNotificationsEnabled' | 'setArrivalSnoozeExpiry' | 'setTflRegistered' | 'setTflAccountStatus' | 'markClaimSubmittedLocally' | 'dismissClaimLocally' | 'pruneLocalClaimRecords' | 'setSimulatedClaimActive' | 'setAlertHoursMode' | 'setAlertHours' | 'setSevereBypassAlertHours' | 'setAlertDeliveryMode' | 'setShushActivation' | 'setShushSchedule' | 'setTimeSensitiveGranted' | 'setTimeSensitiveStatus' | 'setHasCompletedShushOnboarding' | 'updateShushRuntimeState' | 'setDeviceCapabilities' | 'recordIntentPillDismissal' | 'recordIntentPillFired' | 'clearIntentPillLearning' | 'setManualShushToday' | 'clearManualShush' | 'silenceLineToday' | 'isLineSilencedToday' | 'unsilenceLineToday' | 'isShushActiveForToday' | 'recordShushPillShown' | 'setAssumptionRevealed' | 'incrementPrimerPillPresentationCount' | 'recordPrimerPillDismissal' | 'recordPrimerShown' | 'clearPrimerShown'> = {
   schemaVersion: 0,
   hasCompletedOnboarding: false,
   onboardingStep: 0,
@@ -387,6 +390,7 @@ const initialState: Omit<UserPreferencesState, 'setHasHydrated' | 'setCalendarGr
   shushPillLastShownDay: null,
   primerPillPresentationCount: 0,
   primerPillLastDismissedAt: null,
+  primerLastShown: null,
   recentSearches: [],
   intentPillDismissals: [],
   intentPillSuppressedUntil: null,
@@ -617,6 +621,9 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
           primerPillPresentationCount: (state.primerPillPresentationCount || 0) + 1,
           primerPillLastDismissedAt: Date.now(),
         })),
+      recordPrimerShown: (key: string, at?: number) =>
+        set({ primerLastShown: { key, at: at ?? Date.now() } }),
+      clearPrimerShown: () => set({ primerLastShown: null }),
       setTflAccountStatus: (status) => {
         // Single writer for the Radar v2 tri-state; the legacy boolean stays
         // in lockstep so every existing boolean consumer keeps working.
@@ -748,7 +755,7 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
       migrate: (persistedState, version) => runMigrations(persistedState, version, STORE_VERSION),
       storage: createJSONStorage(() => mmkvStorageAdapter),
       partialize: (state) => {
-        const { _hasHydrated, setHasHydrated, setCalendarGranted, setNotificationsGranted, setLocationGranted, setEntitlementActive, setLastHandledColdBootNotificationId, toggleStationFilter, setHapticsEnabled, toggleLineNotification, toggleStationNotification, confirmLabels, dismissConfirmationCard, setStationRole, setArrivalNotificationsEnabled, setArrivalSnoozeExpiry, setTflAccountStatus, markClaimSubmittedLocally, dismissClaimLocally, pruneLocalClaimRecords, setAlertHoursMode, setAlertHours, setSevereBypassAlertHours, recordIntentPillDismissal, recordIntentPillFired, clearIntentPillLearning, setManualShushToday, clearManualShush, silenceLineToday, isLineSilencedToday, unsilenceLineToday, isShushActiveForToday, recordShushPillShown, ...persisted } = state;
+        const { _hasHydrated, setHasHydrated, setCalendarGranted, setNotificationsGranted, setLocationGranted, setEntitlementActive, setLastHandledColdBootNotificationId, toggleStationFilter, setHapticsEnabled, toggleLineNotification, toggleStationNotification, confirmLabels, dismissConfirmationCard, setStationRole, setArrivalNotificationsEnabled, setArrivalSnoozeExpiry, setTflAccountStatus, markClaimSubmittedLocally, dismissClaimLocally, pruneLocalClaimRecords, setAlertHoursMode, setAlertHours, setSevereBypassAlertHours, recordIntentPillDismissal, recordIntentPillFired, clearIntentPillLearning, setManualShushToday, clearManualShush, silenceLineToday, isLineSilencedToday, unsilenceLineToday, isShushActiveForToday, recordShushPillShown, recordPrimerShown, clearPrimerShown, ...persisted } = state;
         return persisted;
       },
       onRehydrateStorage: () => (state) => {

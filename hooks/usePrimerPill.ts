@@ -24,6 +24,7 @@
 
 import { useEffect } from 'react';
 import { AppState, Linking } from 'react-native';
+import type { AppStateStatus } from 'react-native';
 import { showMorphPill, usePillStore } from '../store/pillStore';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { useLineDataStore } from '../store/lineDataStore';
@@ -51,7 +52,7 @@ const WANTED_KEYS: PrimerKey[] = ['notifications', 'locationAlways'];
 const PILL_TRIGGER = 'primer_pill';
 
 /** Minimum gap between the two primers when both permissions are missing. */
-const ROTATION_COOLDOWN_MS = 60 * 60 * 1000;
+export const ROTATION_COOLDOWN_MS = 60 * 60 * 1000;
 
 /** Payoff-carrying copy, zero jargon, zero emoji — one entry per primer. */
 const PRIMER_COPY: Record<PrimerKey, { title: string; message: string; actionLabel: string }> = {
@@ -80,15 +81,39 @@ function missingKeys(): PrimerKey[] {
 }
 
 /**
- * Which primer to show for the current missing set, or null to stay quiet
- * this tick. Single missing key → that primer. Both missing → alternate,
- * never showing the two within the same hour.
+ * Returns the last primer shown across memory and persistence. Recovers
+ * state across cold starts via userPreferencesStore.
  */
-function pickPrimerKey(missing: PrimerKey[]): PrimerKey | null {
+export function getLastPrimerShown(): { key: string; at: number } | null {
+  return (
+    usePillStore.getState().primerLastShown ??
+    useUserPreferencesStore.getState().primerLastShown ??
+    null
+  );
+}
+
+/**
+ * Which primer to show for the current missing set, or null to stay quiet
+ * this tick. Single missing key → that primer. Both missing → alternate.
+ * The second permission triggers after 1 hour OR on the next app open
+ * (cold start / new session), whichever comes first.
+ */
+export function pickPrimerKey(
+  missing: PrimerKey[],
+  nowMs: number = Date.now(),
+): PrimerKey | null {
   if (missing.length === 0) return null;
   if (missing.length === 1) return missing[0];
   const last = usePillStore.getState().primerLastShown;
-  if (last && Date.now() - last.at < ROTATION_COOLDOWN_MS) return null;
+  if (last) {
+    if (nowMs < last.at) {
+      // Clock moved backwards: do not lock user out
+      return last.key === missing[0] ? missing[1] : missing[0];
+    }
+    const expiredByTime = nowMs - last.at >= ROTATION_COOLDOWN_MS;
+    const expiredBySession = lastForegroundAtMs > last.at;
+    if (!expiredByTime && !expiredBySession) return null;
+  }
   // Alternate: show the one that wasn't shown last.
   return last?.key === missing[0] ? missing[1] : missing[0];
 }
@@ -96,13 +121,107 @@ function pickPrimerKey(missing: PrimerKey[]): PrimerKey | null {
 /** Maximum active primer dismissals before permanently stopping. */
 export const MAX_PRIMER_DISMISSALS = 3;
 
-/** Escalating backoff windows after 1st and 2nd dismissals. */
-export const FIRST_DISMISSAL_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+/**
+ * Escalating backoff windows after the 1st and 2nd dismissals.
+ *
+ * First dismissal: 1 hour OR the next app open, whichever comes first. A
+ * 24-hour lockout killed Day 1 conversion (a commuter who denied alerts never
+ * saw Lock Screen tracking for the rest of the day), while an hour still
+ * keeps the pill quiet through the session in which it was dismissed.
+ * Second dismissal: a full week.
+ */
+export const FIRST_DISMISSAL_COOLDOWN_MS = 60 * 60 * 1000;
 export const SECOND_DISMISSAL_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
+ * Session boundary for the first-dismissal cooldown: the last time the app
+ * became active. Stamped once at cold start and on every real
+ * background -> active transition. A dismissal recorded before this timestamp
+ * belongs to an earlier app session, so the "next app open" half of the rule
+ * has fired.
+ */
+let lastForegroundAtMs = 0;
+
+/** True between a background transition and the next return to active. */
+let backgroundedSinceForeground = false;
+
+/** True once the cold-start boundary has been stamped for this process. */
+let launchForegroundStamped = false;
+
+/** Records an app-open / return-to-foreground boundary. */
+export function noteAppForeground(nowMs: number = Date.now()): void {
+  lastForegroundAtMs = nowMs;
+}
+
+/**
+ * AppState bridge. Only a real background -> active return counts as an app
+ * open. `inactive` (Control Center, a system dialog, the permission sheet) is
+ * still the same session, so it must not re-arm the pill.
+ */
+export function noteAppStateChange(next: AppStateStatus): void {
+  if (next === 'background') {
+    backgroundedSinceForeground = true;
+    return;
+  }
+  if (next === 'active' && backgroundedSinceForeground) {
+    backgroundedSinceForeground = false;
+    noteAppForeground();
+    // The re-arm must surface the pill on its own; waiting for an unrelated
+    // store tick would make the next-app-open rule feel inert.
+    if (graceElapsed) {
+      evaluate();
+    }
+  }
+}
+
+/**
+ * Installs the process-wide AppState bridge exactly once. PillTriggers
+ * unmounts whenever a modal or card drag suppresses pills, so an effect-scoped
+ * listener would miss a background -> active return during that window.
+ */
+let appStateSubscription: ReturnType<typeof AppState.addEventListener> | null = null;
+
+export function ensureAppStateTracking(): void {
+  if (appStateSubscription) {
+    return;
+  }
+  appStateSubscription = AppState.addEventListener('change', noteAppStateChange);
+}
+
+/**
+ * Stamps the cold-start boundary once per process. PillTriggers unmounts and
+ * remounts whenever a modal or card drag suppresses pills; a remount is not a
+ * new app open and must not clear the cooldown.
+ */
+export function noteLaunchForeground(nowMs: number = Date.now()): void {
+  if (launchForegroundStamped) {
+    return;
+  }
+  launchForegroundStamped = true;
+  noteAppForeground(nowMs);
+  const persistedLast = useUserPreferencesStore.getState().primerLastShown;
+  if (persistedLast && !usePillStore.getState().primerLastShown) {
+    usePillStore.setState({ primerLastShown: persistedLast });
+  }
+}
+
+/** Read the foreground clock — exported for tests. */
+export function _getForegroundClockForTests(): number {
+  return lastForegroundAtMs;
+}
+
+/** Reset the foreground clock and launch latch — exported for tests. */
+export function _resetForegroundClock(): void {
+  lastForegroundAtMs = 0;
+  backgroundedSinceForeground = false;
+  launchForegroundStamped = false;
+  appStateSubscription?.remove();
+  appStateSubscription = null;
+}
+
+/**
  * True when any watched line (`selectedLines`) has an active delay or closure.
- * Used to wake up a primer early during the 24h / 7d cooldown windows.
+ * Used to wake up a primer early during the 1h / 7d cooldown windows.
  */
 function hasActiveWatchedDisruption(): boolean {
   const selectedLines = useUserPreferencesStore.getState().selectedLines ?? [];
@@ -126,7 +245,7 @@ export function canShowPrimerNow(nowMs: number = Date.now()): boolean {
     return true;
   }
 
-  // Disruption wake-up: bypass 24h/7d cooldown if any watched line is disrupted
+  // Disruption wake-up: bypass 1h/7d cooldown if any watched line is disrupted
   if (hasActiveWatchedDisruption()) {
     return true;
   }
@@ -136,9 +255,24 @@ export function canShowPrimerNow(nowMs: number = Date.now()): boolean {
     return true;
   }
 
-  const cooldownMs =
-    count === 1 ? FIRST_DISMISSAL_COOLDOWN_MS : SECOND_DISMISSAL_COOLDOWN_MS;
-  return nowMs - lastDismissedAt >= cooldownMs;
+  // Clock moved backwards (or a future persisted timestamp): never lock the
+  // commuter out until the wall clock catches up.
+  if (nowMs < lastDismissedAt) {
+    return true;
+  }
+
+  // First dismissal: 1 hour OR the next app open, whichever comes first.
+  // The foreground clock moves forward on mount and on every return to
+  // active, so a dismissal recorded in an earlier session is already older
+  // than the latest app-open boundary.
+  if (count === 1) {
+    if (lastForegroundAtMs > lastDismissedAt) {
+      return true;
+    }
+    return nowMs - lastDismissedAt >= FIRST_DISMISSAL_COOLDOWN_MS;
+  }
+
+  return nowMs - lastDismissedAt >= SECOND_DISMISSAL_COOLDOWN_MS;
 }
 
 export function evaluate(): void {
@@ -207,11 +341,28 @@ export function _resetBootGrace(): void {
   graceElapsed = false;
 }
 
+/** Force the grace flag — exported for tests that exercise the AppState path. */
+export function _setGraceElapsedForTests(value: boolean): void {
+  graceElapsed = value;
+}
+
 export function usePrimerPill(): void {
   useEffect(() => {
     // Record mount time and reset grace flag for this cold start
     bootTimestampMs = Date.now();
     graceElapsed = false;
+
+    // This cold start is an app-open boundary for the first-dismissal cooldown.
+    // Latched once per process: PillTriggers remounts on every modal/drag
+    // suppression toggle, and a remount is not a new app open.
+    noteLaunchForeground();
+
+    // A real return from background is an app open: the first primer re-arms
+    // even if the 1-hour window has not elapsed yet.
+    const appStateSubscription = AppState.addEventListener(
+      'change',
+      noteAppStateChange,
+    );
 
     // Let the app open and settle cleanly — 20 seconds dashboard presence
     const timer = setTimeout(() => {
@@ -235,6 +386,7 @@ export function usePrimerPill(): void {
     return () => {
       clearTimeout(timer);
       graceElapsed = false;
+      appStateSubscription.remove();
       unsubscribeStatus();
       unsubscribePrimer();
       unsubscribeLines();

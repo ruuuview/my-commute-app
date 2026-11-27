@@ -129,8 +129,17 @@ export default function LinesScreen() {
   const selectedLines = useOnboardingStore(s => s.selectedLines);
   const toggleLine = useOnboardingStore(s => s.toggleLine);
 
-  const [apiStatuses, setApiStatuses] = useState<Record<string, { severity: number; description: string }>>({});
-  const [loadingStatuses, setLoadingStatuses] = useState(true);
+  const [apiStatuses, setApiStatuses] = useState<Record<string, { severity: number; description: string }>>(() => {
+    const cachedLines = useLineDataStore.getState().lines;
+    const mapped: Record<string, { severity: number; description: string }> = {};
+    for (const [id, line] of Object.entries(cachedLines)) {
+      mapped[id] = { severity: line.status_severity, description: line.status };
+    }
+    return mapped;
+  });
+  const [loadingStatuses, setLoadingStatuses] = useState(() =>
+    Object.keys(useLineDataStore.getState().lines).length === 0
+  );
 
   useEffect(() => {
     let active = true;

@@ -121,4 +121,20 @@ describe('Instant-Load & Cache Hydration Invariants', () => {
     expect(historySrc).not.toMatch(/useState<ClaimsResponse \| null>\(null\)/);
     expect(historySrc).not.toMatch(/const \[loading, setLoading\] = useState\(true\)/);
   });
+
+  it('RootLayout pre-fetches TfL line statuses on boot and claims once onboarded', () => {
+    const layoutSrc = fs.readFileSync(path.join(rootDir, 'app', '_layout.tsx'), 'utf8');
+    expect(layoutSrc).toContain('prefetchLineStatuses');
+    expect(layoutSrc).toContain('prefetchClaims');
+  });
+
+  it('Onboarding LinesScreen seeds statuses from useLineDataStore if already prefetched', () => {
+    const linesSrc = fs.readFileSync(path.join(rootDir, 'app', 'onboarding', 'lines.tsx'), 'utf8');
+    expect(linesSrc).toContain('useLineDataStore.getState().lines');
+  });
+
+  it('apiService caps backend station lookup to <= 2500ms before direct TfL fallback', () => {
+    const apiSrc = fs.readFileSync(path.join(rootDir, 'services', 'apiService.ts'), 'utf8');
+    expect(apiSrc).toContain('BACKEND_STATION_TIMEOUT_MS');
+  });
 });

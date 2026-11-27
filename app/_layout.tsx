@@ -47,6 +47,8 @@ import { HomeWorkSheetHost } from '../components/HomeWorkSheetHost';
 import { DynamicNotifications } from '../components/DynamicIslandBanner/components';
 import { getOnboardingRedirectPath } from '../utils/onboardingRouting';
 import { dismissActivePillIfMatching, usePillStore } from '../store/pillStore';
+import { prefetchLineStatuses } from '../services/prefetchService';
+import { prefetchClaims } from '../services/claimsCache';
 import FlashMessage from 'react-native-flash-message';
 
 SplashScreen.preventAutoHideAsync();
@@ -157,11 +159,18 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
+    void prefetchLineStatuses();
     const timer = setTimeout(() => {
       setTimedOut(true);
     }, 1500);
     return () => clearTimeout(timer);
   }, []);
+
+  useEffect(() => {
+    if (_hasHydrated && hasCompletedOnboarding) {
+      void prefetchClaims();
+    }
+  }, [_hasHydrated, hasCompletedOnboarding]);
 
   const isReady = _hasHydrated && (fontsLoaded || fontError != null || timedOut);
 

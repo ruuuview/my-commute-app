@@ -70,6 +70,8 @@ export function cleanDestinationName(dest: string): string {
     .trim();
 }
 
+const BACKEND_STATION_TIMEOUT_MS = 2000;
+
 export async function fetchNormalizedStationArrivals(
   stationId: string,
   signal?: AbortSignal
@@ -90,10 +92,17 @@ export async function fetchNormalizedStationArrivals(
   let anyNetworkSuccess = false;
   let lastNetworkError: Error | null = null;
 
+  // Cap backend lookup at BACKEND_STATION_TIMEOUT_MS so cold serverless functions
+  // fail fast to direct TfL StopPoint API instead of stalling Screen 2 / Dashboard.
+  const backendController = new AbortController();
+  const backendTimer = setTimeout(() => backendController.abort(), BACKEND_STATION_TIMEOUT_MS);
+  const onExternalAbort = () => backendController.abort();
+  effectiveSignal?.addEventListener('abort', onExternalAbort);
+
   const responses = await Promise.all(
     resolvedIds.map(async id => {
       try {
-        const res = await fetch(`${APP_CONFIG.BACKEND_URL}/api/stations/${id}`, { signal: effectiveSignal });
+        const res = await fetch(`${APP_CONFIG.BACKEND_URL}/api/stations/${id}`, { signal: backendController.signal });
         if (res.ok) {
           anyNetworkSuccess = true;
           return await res.json();
@@ -108,6 +117,8 @@ export async function fetchNormalizedStationArrivals(
       }
     })
   );
+  clearTimeout(backendTimer);
+  effectiveSignal?.removeEventListener('abort', onExternalAbort);
 
   if (internalTimeout) clearTimeout(internalTimeout);
 

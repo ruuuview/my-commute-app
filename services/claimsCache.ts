@@ -1,4 +1,6 @@
 import { createMMKV } from 'react-native-mmkv';
+import { APP_CONFIG } from '../config/app.config';
+import { ensureDeviceIdentity } from './deviceIdentity';
 import type { ClaimsResponse } from '../components/refunds/types';
 
 const CLAIMS_STORAGE_KEY = 'cached_claims_response';
@@ -53,4 +55,31 @@ export function clearCachedClaims(): void {
   } catch {
     // Ignore
   }
+}
+
+let inFlightClaimsPrefetch: Promise<void> | null = null;
+
+export function prefetchClaims(): Promise<void> {
+  if (getCachedClaims() !== null) return Promise.resolve();
+  if (inFlightClaimsPrefetch) return inFlightClaimsPrefetch;
+
+  inFlightClaimsPrefetch = (async () => {
+    try {
+      const { userId, apiKey } = await ensureDeviceIdentity();
+      const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/claims`, {
+        headers: { 'x-user-id': userId, 'x-api-key': apiKey },
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as ClaimsResponse;
+      if (json && Array.isArray(json.claims)) {
+        setCachedClaims(json);
+      }
+    } catch {
+      // Non-fatal: Radar screen will fetch on mount
+    } finally {
+      inFlightClaimsPrefetch = null;
+    }
+  })();
+
+  return inFlightClaimsPrefetch;
 }

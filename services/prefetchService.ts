@@ -1,6 +1,9 @@
 import { APP_CONFIG } from '../config/app.config';
 import { LINE_IDENTITY_COLORS } from '../constants/lineColors';
 import { useLineDataStore, type LineStatus } from '../store/lineDataStore';
+import { getSeverityRank } from '../utils/getSeverityColor';
+
+const OVERGROUND_BRANCH_IDS = ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush'];
 
 let inFlightLinePrefetch: Promise<void> | null = null;
 
@@ -36,6 +39,40 @@ export function prefetchLineStatuses(): Promise<void> {
         status_severity: Number(line.lineStatuses?.[0]?.statusSeverity ?? 10),
         reason: line.lineStatuses?.[0]?.reason ? String(line.lineStatuses[0].reason) : undefined,
       }));
+
+      // Aggregate Overground branches into a single virtual 'overground' line
+      if (!storeLines.some(l => l.id === 'overground')) {
+        let worstBranch: LineStatus | null = null;
+        let worstSeverityRank = -1;
+        OVERGROUND_BRANCH_IDS.forEach(branchId => {
+          const branchData = storeLines.find(l => l.id === branchId);
+          if (branchData) {
+            const rank = getSeverityRank(branchData.status_severity, branchData.status);
+            if (rank > worstSeverityRank) {
+              worstSeverityRank = rank;
+              worstBranch = branchData;
+            }
+          }
+        });
+        storeLines.push(
+          worstBranch
+            ? {
+                id: 'overground',
+                name: 'London Overground',
+                color: LINE_IDENTITY_COLORS.overground || '#EE7C0E',
+                status: (worstBranch as LineStatus).status,
+                status_severity: (worstBranch as LineStatus).status_severity,
+                reason: (worstBranch as LineStatus).reason,
+              }
+            : {
+                id: 'overground',
+                name: 'London Overground',
+                color: LINE_IDENTITY_COLORS.overground || '#EE7C0E',
+                status: 'Good service',
+                status_severity: 10,
+              }
+        );
+      }
 
       if (storeLines.length > 0 && Object.keys(useLineDataStore.getState().lines).length === 0) {
         useLineDataStore.getState().setLines(storeLines);

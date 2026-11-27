@@ -149,7 +149,7 @@ export async function fetchOnce(
   signal?: AbortSignal,
   force = false
 ): Promise<NormalizedDeparture[]> {
-  const existing = arrivalsStore.get(stationId);
+  const existing = hydrateStationFromMmkv(stationId);
   const now = Date.now();
 
   if (!force && existing && now - existing.fetchedAt < FRESH_MS) {

@@ -9,8 +9,7 @@ import { tflCapitalise } from '../utils/tflCapitalise';
 import { cleanDisplayStationName } from '../data/tflStations';
 import { LINE_SHORT_NAMES } from '../data/lineMetadata';
 import { getPillColors } from '../utils/pillColors';
-import { fetchNormalizedStationArrivals } from '../services/apiService';
-import { getCachedArrivals } from '../services/stationArrivalsStore';
+import { fetchOnce, getCachedArrivalEntry } from '../services/stationArrivalsStore';
 import { LINE_IDENTITY_COLORS, NORTHERN_SHADES } from '../constants/lineColors';
 import { getVisibleArrivals } from '../selectors/stationLines';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
@@ -70,11 +69,20 @@ export function StationCard({
 
   const cleanName = tflCapitalise(cleanDisplayStationName(station.name));
 
+  const lineStoreLines = useLineDataStore(s => s.lines);
+
+  const selectedLinesFromPrefs = useUserPreferencesStore(s => s.selectedLines);
+  const selectedLinesFromOnboarding = useOnboardingStore(s => s.selectedLines);
+  const userSelectedLines = mode === 'onboarding'
+    ? (selectedLinesFromOnboarding.length > 0 ? selectedLinesFromOnboarding : selectedLinesFromPrefs)
+    : (selectedLinesFromPrefs.length > 0 ? selectedLinesFromPrefs : selectedLinesFromOnboarding);
+
   const [liveDepartures, setLiveDepartures] = useState<Departure[] | null>(() => {
     if (!showLedger || departures !== undefined) return null;
-    const cached = getCachedArrivals(station.id);
-    if (!cached || cached.length === 0) return null;
-    return cached.map(d => ({
+    const cachedEntry = getCachedArrivalEntry(station.id);
+    if (!cachedEntry || cachedEntry.error || cachedEntry.departures.length === 0) return null;
+    const visible = getVisibleArrivals(cachedEntry.departures, userSelectedLines);
+    return visible.map(d => ({
       lineId: d.lineId,
       lineColor: d.lineColor,
       lineName: d.lineName,
@@ -84,31 +92,34 @@ export function StationCard({
       platform: d.platform,
     }));
   });
-  const [fetchStatus, setFetchStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(() =>
-    showLedger && departures === undefined && getCachedArrivals(station.id)?.length ? 'success' : 'idle'
-  );
-
-  const lineStoreLines = useLineDataStore(s => s.lines);
-
-  const selectedLinesFromPrefs = useUserPreferencesStore(s => s.selectedLines);
-  const selectedLinesFromOnboarding = useOnboardingStore(s => s.selectedLines);
-  const userSelectedLines = mode === 'onboarding'
-    ? (selectedLinesFromOnboarding.length > 0 ? selectedLinesFromOnboarding : selectedLinesFromPrefs)
-    : (selectedLinesFromPrefs.length > 0 ? selectedLinesFromPrefs : selectedLinesFromOnboarding);
+  const [fetchStatus, setFetchStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(() => {
+    if (!showLedger || departures !== undefined) return 'idle';
+    const cachedEntry = getCachedArrivalEntry(station.id);
+    if (!cachedEntry) return 'idle';
+    return cachedEntry.error ? 'error' : 'success';
+  });
 
   useEffect(() => {
     if (!showLedger || departures !== undefined) return;
 
     let active = true;
     const fetchLive = async () => {
-      setFetchStatus('loading');
+      if (!getCachedArrivalEntry(station.id)) {
+        setFetchStatus('loading');
+      }
       try {
-        const data = await fetchNormalizedStationArrivals(station.id);
+        const departuresList = await fetchOnce(station.id);
         if (!active) return;
+
+        const entry = getCachedArrivalEntry(station.id);
+        if (entry?.error && departuresList.length === 0) {
+          setFetchStatus('error');
+          return;
+        }
 
         // Route raw arrivals through the single-source line selector
         // (AGENTS.md §0) — the ledger shows only the user's selected lines.
-        const visible = getVisibleArrivals(data.departures, userSelectedLines);
+        const visible = getVisibleArrivals(departuresList, userSelectedLines);
 
         const mapped: Departure[] = visible.map(d => ({
           lineId: d.lineId,

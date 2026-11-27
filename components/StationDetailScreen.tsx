@@ -30,8 +30,8 @@ import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { useLineDataStore, LineStatus } from '../store/lineDataStore';
 import { GLASS, DUE_TIME_STYLE, PREMIUM_BUTTON } from '../theme/colors';
 import { NORTHERN_SHADES } from '../constants/lineColors';
-import { fetchNormalizedStationArrivals, NormalizedDeparture } from '../services/apiService';
-import { getCachedArrivals } from '../services/stationArrivalsStore';
+import type { NormalizedDeparture } from '../services/apiService';
+import { fetchOnce, getCachedArrivals, getCachedArrivalEntry } from '../services/stationArrivalsStore';
 import { getVisibleArrivals } from '../selectors/stationLines';
 import { getSeverityColor } from '../utils/getSeverityColor';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
@@ -179,7 +179,7 @@ export default function StationDetailScreen({
   }, [fetchedAt]);
 
   // ── Fetch departures (single source of truth with failure preservation & race guard) ─
-  const loadDepartures = useCallback(async (isInitial: boolean = false) => {
+  const loadDepartures = useCallback(async (isInitial: boolean = false, force: boolean = false) => {
     if (isFetchingRef.current) return;
     isFetchingRef.current = true;
     const currentReqId = ++requestIdRef.current;
@@ -190,12 +190,18 @@ export default function StationDetailScreen({
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), 10_000);
 
-      const data = await fetchNormalizedStationArrivals(stationId, controller.signal);
+      const departuresList = await fetchOnce(stationId, controller.signal, force);
       clearTimeout(timeoutId);
+
+      const entry = getCachedArrivalEntry(stationId);
+      // Invariant #5: NEVER call setDepartures([]) on failure — retain existing cached arrivals
+      if (entry?.error && departuresList.length === 0) {
+        return;
+      }
 
       // Invariant #6: Sequence check so slower earlier requests don't clobber newer ones
       if (currentReqId === requestIdRef.current) {
-        setDepartures(data.departures);
+        setDepartures(departuresList);
         setFetchedAt(new Date());
       }
     } catch (e) {
@@ -214,7 +220,7 @@ export default function StationDetailScreen({
     setIsPullRefreshing(true);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
-      await loadDepartures(false);
+      await loadDepartures(false, true);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } finally {
       setIsPullRefreshing(false);
@@ -222,9 +228,9 @@ export default function StationDetailScreen({
   }, [loadDepartures]);
 
   useEffect(() => {
-    loadDepartures(true);
+    loadDepartures(true, false);
     const interval = setInterval(() => {
-      loadDepartures(false);
+      loadDepartures(false, true);
     }, 30_000);
     return () => clearInterval(interval);
   }, [stationId, loadDepartures]);

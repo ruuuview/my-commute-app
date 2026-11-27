@@ -33,8 +33,36 @@ import { GLASS } from '../theme/colors';
 import { useReduceTransparency } from '../hooks/useReduceTransparency';
 import { usePillSuppression } from '../hooks/usePillSuppression';
 import { syncWatchedLinesToProfile } from '../services/notificationRegistrationService';
+import { useLineDataStore } from '../store/lineDataStore';
 
 const OVERGROUND_BRANCH_IDS = ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush'];
+
+function getSeededLineStatuses(): Record<string, { severity: number; description: string }> {
+  const mapped: Record<string, { severity: number; description: string }> = {};
+  const lastKnown = useUserPreferencesStore.getState().lastKnownData;
+  if (Array.isArray(lastKnown)) {
+    lastKnown.forEach((line: any) => {
+      if (line?.id) {
+        mapped[line.id] = {
+          severity: line.status_severity ?? line.statusSeverity ?? 10,
+          description: line.status ?? line.reason ?? 'Good Service',
+        };
+      }
+    });
+  }
+  const storeLines = useLineDataStore.getState().lines;
+  if (storeLines) {
+    Object.values(storeLines).forEach((line) => {
+      if (line?.id) {
+        mapped[line.id] = {
+          severity: line.status_severity ?? 10,
+          description: line.status || line.reason || 'Good Service',
+        };
+      }
+    });
+  }
+  return mapped;
+}
 
 const TFL_LINES = [
   { id: 'bakerloo',         name: 'Bakerloo',           color: LINE_IDENTITY_COLORS.bakerloo },
@@ -89,12 +117,16 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
   onCloseRef.current = onClose;
 
   const handleClose = useCallback(() => {
-    void syncWatchedLinesToProfile(selectedLinesRef.current);
+    void syncWatchedLinesToProfile(selectedLinesRef.current, { force: true });
     onCloseRef.current();
   }, []);
 
-  const [apiStatuses, setApiStatuses] = useState<Record<string, { severity: number; description: string }>>({});
-  const [loadingStatuses, setLoadingStatuses] = useState(true);
+  const [apiStatuses, setApiStatuses] = useState<Record<string, { severity: number; description: string }>>(() =>
+    getSeededLineStatuses()
+  );
+  const [loadingStatuses, setLoadingStatuses] = useState(() =>
+    Object.keys(getSeededLineStatuses()).length === 0
+  );
 
   // No fixed height on the sheet — it sizes to content up to maxHeight
   // (85% cap, safe-area aware) so the inner list scrolls instead of clipping.
@@ -110,7 +142,14 @@ export function ManageLinesModal({ visible, onClose }: ManageLinesModalProps) {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 3500);
 
-    setLoadingStatuses(true);
+    const seeded = getSeededLineStatuses();
+    if (Object.keys(seeded).length > 0) {
+      setApiStatuses(prev => ({ ...prev, ...seeded }));
+      setLoadingStatuses(false);
+    } else if (Object.keys(apiStatuses).length === 0) {
+      setLoadingStatuses(true);
+    }
+
     const fetchStatuses = async () => {
       try {
         const res = await fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`, {

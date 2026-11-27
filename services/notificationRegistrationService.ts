@@ -133,6 +133,7 @@ export function normalizeLineIds(lines: string[]): string[] {
 // ── Watched Lines Profile Sync (Poka-Yoke Invariant) ───────────────────
 export const WATCHED_LINES_QUEUE_ID = 'watched-lines-queue';
 export const WATCHED_LINES_QUEUE_KEY = 'pending_watched_lines_sync';
+export const LAST_SYNCED_WATCHED_LINES_KEY = 'last_synced_watched_lines';
 export const WATCHED_LINES_SYNC_TIMEOUT_MS = 10000;
 
 const watchedLinesQueue = createMMKV({ id: WATCHED_LINES_QUEUE_ID });
@@ -169,9 +170,29 @@ async function postWatchedLinesProfile(
  * Queues to MMKV if offline or device identity is not yet ready.
  */
 export async function syncWatchedLinesToProfile(
-  lines: string[]
+  lines: string[],
+  options?: { force?: boolean }
 ): Promise<{ synced: boolean; queued: boolean }> {
   const normalized = normalizeLineIds(lines);
+  const serialized = JSON.stringify(normalized);
+
+  let hasPendingQueue = false;
+  try {
+    hasPendingQueue = watchedLinesQueue.contains(WATCHED_LINES_QUEUE_KEY);
+  } catch {
+    hasPendingQueue = false;
+  }
+
+  if (!options?.force && !hasPendingQueue) {
+    try {
+      if (watchedLinesQueue.getString(LAST_SYNCED_WATCHED_LINES_KEY) === serialized) {
+        return { synced: true, queued: false };
+      }
+    } catch {
+      // Proceed with sync if MMKV read fails
+    }
+  }
+
   try {
     const { userId, apiKey } = await ensureDeviceIdentity().catch(() => ({
       userId: undefined as string | undefined,
@@ -179,7 +200,7 @@ export async function syncWatchedLinesToProfile(
     }));
 
     if (!userId || !apiKey) {
-      watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+      watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, serialized);
       return { synced: false, queued: true };
     }
 
@@ -196,13 +217,18 @@ export async function syncWatchedLinesToProfile(
 
     if (res.ok) {
       removeQueuedWatchedLines();
+      try {
+        watchedLinesQueue.set(LAST_SYNCED_WATCHED_LINES_KEY, serialized);
+      } catch {
+        // Ignore storage write failure
+      }
       return { synced: true, queued: false };
     }
 
-    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, serialized);
     return { synced: false, queued: true };
   } catch {
-    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, JSON.stringify(normalized));
+    watchedLinesQueue.set(WATCHED_LINES_QUEUE_KEY, serialized);
     return { synced: false, queued: true };
   }
 }
@@ -255,6 +281,11 @@ export async function flushPendingWatchedLinesSync(): Promise<boolean> {
 
     if (res.ok) {
       removeQueuedWatchedLines();
+      try {
+        watchedLinesQueue.set(LAST_SYNCED_WATCHED_LINES_KEY, JSON.stringify(normalized));
+      } catch {
+        // Ignore storage write failure
+      }
       return true;
     }
 

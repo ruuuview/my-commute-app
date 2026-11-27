@@ -143,7 +143,7 @@ const useNotificationTimeline = ({
     );
     reveal.value = withDelay(
       ENTER_REVEAL_DELAY,
-      withTiming(1, { duration: 180 }),
+      withTiming(1, { duration: 280 }),
     );
   }, [session, drop, expand, reveal, tint, reduceMotion]);
 

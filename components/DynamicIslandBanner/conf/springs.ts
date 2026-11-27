@@ -4,12 +4,12 @@ import type { WithSpringConfig } from "react-native-reanimated";
 
 const DROP_SPRING: WithSpringConfig = {
   duration: ENTRY_DURATION_MS,
-  dampingRatio: 0.85,
+  dampingRatio: 0.92,
 };
 
 const EXPAND_SPRING: WithSpringConfig = {
-  duration: 550,
-  dampingRatio: 0.85,
+  duration: 800,
+  dampingRatio: 0.90,
 };
 
 const REVEAL_SPRING: WithSpringConfig = {

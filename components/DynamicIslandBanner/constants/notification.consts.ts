@@ -32,15 +32,15 @@ const BLUR_INTENSITY = 64;
 const SHADOW_DY = 10;
 const SHADOW_BLUR = 16;
 // Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography)
-const ENTER_TINT_DELAY = 80;
-const ENTER_EXPAND_DELAY = 160;
-const ENTER_REVEAL_DELAY = 220;
+const ENTER_TINT_DELAY = 140;
+const ENTER_EXPAND_DELAY = 260;
+const ENTER_REVEAL_DELAY = 360;
 const EXIT_COLLAPSE_DELAY = 80;
 const EXIT_DROP_DELAY = 260;
 const AUTO_DISMISS = 6000;
 const SWIPE_DISTANCE = -18;
 const SWIPE_VELOCITY = -420;
-const ENTRY_DURATION_MS = 750;
+const ENTRY_DURATION_MS = 1150;
 const EXIT_DURATION_MS = 750;
 const SPECULAR_RIM_FADE_IN_MS = 120;
 

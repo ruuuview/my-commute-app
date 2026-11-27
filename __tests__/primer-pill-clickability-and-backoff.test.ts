@@ -304,5 +304,41 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       );
       expect(hookSrc).toContain('useLineDataStore.subscribe');
     });
+
+    it('invokes active.onDismiss on swipe-up of persistent (durationMs: null) pill without clobbering preempting pills', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const pillStoreModule = require('../store/pillStore');
+      expect(typeof pillStoreModule.dismissActivePillIfMatching).toBe('function');
+
+      const layoutSrc = fs.readFileSync(
+        path.resolve(__dirname, '../app/_layout.tsx'),
+        'utf8'
+      );
+      expect(layoutSrc).toContain('dismissActivePillIfMatching');
+
+      const onDismiss = jest.fn();
+      showMorphPill('notifications', { onDismiss });
+      expect(usePillStore.getState().active?.durationMs).toBeNull();
+
+      // Swipe-up dismissal of the active primer pill invokes its onDismiss and clears the store
+      pillStoreModule.dismissActivePillIfMatching('primer-notifications');
+      expect(onDismiss).toHaveBeenCalledTimes(1);
+      expect(usePillStore.getState().active).toBeNull();
+
+      // Preemption: if a higher-priority pill replaced the primer, dismissing the old primer
+      // must NOT clobber the new active pill or fire its onDismiss
+      const newOnDismiss = jest.fn();
+      usePillStore.getState().requestPill({
+        kind: 'disruption',
+        id: 'disruption-victoria',
+        title: 'Victoria',
+        message: 'Severe Delays',
+        accent: '#FF3B30',
+        onDismiss: newOnDismiss,
+      });
+      pillStoreModule.dismissActivePillIfMatching('primer-notifications');
+      expect(newOnDismiss).not.toHaveBeenCalled();
+      expect(usePillStore.getState().active?.id).toBe('disruption-victoria');
+    });
   });
 });

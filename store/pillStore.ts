@@ -93,6 +93,24 @@ export const usePillStore = create<PillState>()((set, get) => ({
 export const useActivePill = () => usePillStore((s) => s.active);
 
 /**
+ * Called when DynamicNotifications finishes dismissing a pill (e.g. swipe-up).
+ * Only fires `active.onDismiss` and clears the store if the dismissed pill is
+ * still the active pill — so taps (which already cleared the slot) and
+ * preempted pills (already replaced by a higher-priority pill) are untouched.
+ */
+export function dismissActivePillIfMatching(dismissedId?: string): void {
+  const s = usePillStore.getState();
+  if (!s.active || !dismissedId || s.active.id !== dismissedId) return;
+  try {
+    s.active.onDismiss?.();
+  } finally {
+    if (usePillStore.getState().active?.id === dismissedId) {
+      usePillStore.getState().clearPill();
+    }
+  }
+}
+
+/**
  * Enforceable Morph Pill API: strictly restricted to permission primers.
  * Passing a status update or any other arbitrary reason is a compile-time error.
  */

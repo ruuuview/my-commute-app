@@ -46,7 +46,7 @@ import { PillBridge } from '../components/DynamicIslandBanner/PillBridge';
 import { HomeWorkSheetHost } from '../components/HomeWorkSheetHost';
 import { DynamicNotifications } from '../components/DynamicIslandBanner/components';
 import { getOnboardingRedirectPath } from '../utils/onboardingRouting';
-import { usePillStore } from '../store/pillStore';
+import { dismissActivePillIfMatching, usePillStore } from '../store/pillStore';
 import FlashMessage from 'react-native-flash-message';
 
 SplashScreen.preventAutoHideAsync();
@@ -623,7 +623,7 @@ export default function RootLayout() {
       <SafeAreaProvider style={styles.root}>
         <DynamicNotifications
           duration={null}
-          onDismiss={() => usePillStore.getState().clearPill()}
+          onDismiss={(dismissed) => dismissActivePillIfMatching(dismissed?.id)}
         >
           <PillBridge />
           <HomeWorkSheetHost />

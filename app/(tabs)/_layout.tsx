@@ -2,7 +2,7 @@
 import React, { useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { Slot, useRouter, usePathname } from 'expo-router';
+import { Tabs, useRouter, usePathname } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import Animated, { useSharedValue, useAnimatedStyle, withSpring, withDelay, useReducedMotion } from 'react-native-reanimated';
 import FractalGlassTabBar from '../../components/FractalGlassTabBar';
@@ -51,7 +51,20 @@ const TabsLayout = () => {
     <View style={styles.container}>
       <StatusBar style="light" />
       <View style={styles.flex1}>
-        <Slot />
+        <Tabs
+          screenOptions={{
+            headerShown: false,
+            lazy: false,
+            sceneStyle: { backgroundColor: '#0A0A0F' },
+          }}
+          tabBar={() => null}
+        >
+          <Tabs.Screen name="index" />
+          <Tabs.Screen
+            name="refunds"
+            options={DEMO_MODE ? { href: null } : undefined}
+          />
+        </Tabs>
       </View>
       <Animated.View pointerEvents="box-none" style={[styles.tabBarContainer, tabBarStyle]}>
         <FractalGlassTabBar 

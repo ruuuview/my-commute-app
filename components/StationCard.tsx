@@ -10,6 +10,7 @@ import { cleanDisplayStationName } from '../data/tflStations';
 import { LINE_SHORT_NAMES } from '../data/lineMetadata';
 import { getPillColors } from '../utils/pillColors';
 import { fetchNormalizedStationArrivals } from '../services/apiService';
+import { getCachedArrivals } from '../services/stationArrivalsStore';
 import { LINE_IDENTITY_COLORS, NORTHERN_SHADES } from '../constants/lineColors';
 import { getVisibleArrivals } from '../selectors/stationLines';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
@@ -69,8 +70,23 @@ export function StationCard({
 
   const cleanName = tflCapitalise(cleanDisplayStationName(station.name));
 
-  const [liveDepartures, setLiveDepartures] = useState<Departure[] | null>(null);
-  const [fetchStatus, setFetchStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
+  const [liveDepartures, setLiveDepartures] = useState<Departure[] | null>(() => {
+    if (!showLedger || departures !== undefined) return null;
+    const cached = getCachedArrivals(station.id);
+    if (!cached || cached.length === 0) return null;
+    return cached.map(d => ({
+      lineId: d.lineId,
+      lineColor: d.lineColor,
+      lineName: d.lineName,
+      destination: d.destination,
+      timeText: d.minutesAway <= 0 ? 'Due' : `${d.minutesAway} min`,
+      isImminent: d.minutesAway <= 2,
+      platform: d.platform,
+    }));
+  });
+  const [fetchStatus, setFetchStatus] = useState<'idle' | 'loading' | 'success' | 'error'>(() =>
+    showLedger && departures === undefined && getCachedArrivals(station.id)?.length ? 'success' : 'idle'
+  );
 
   const lineStoreLines = useLineDataStore(s => s.lines);
 

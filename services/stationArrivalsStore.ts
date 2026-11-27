@@ -1,8 +1,38 @@
 import { useState, useEffect, useCallback } from 'react';
 import { AppState, AppStateStatus } from 'react-native';
+import { createMMKV } from 'react-native-mmkv';
 import { fetchNormalizedStationArrivals, NormalizedDeparture } from './apiService';
 
 export const FRESH_MS = 20_000;
+const ARRIVALS_MMKV_PREFIX = 'arrivals:';
+
+let arrivalsMmkv: ReturnType<typeof createMMKV> | null = null;
+function getArrivalsMmkv() {
+  if (arrivalsMmkv) return arrivalsMmkv;
+  try {
+    arrivalsMmkv = createMMKV({ id: 'station-arrivals-cache' });
+  } catch {
+    arrivalsMmkv = null;
+  }
+  return arrivalsMmkv;
+}
+
+function hydrateStationFromMmkv(stationId: string): CachedArrivalEntry | undefined {
+  const existing = arrivalsStore.get(stationId);
+  if (existing) return existing;
+  try {
+    const raw = getArrivalsMmkv()?.getString(ARRIVALS_MMKV_PREFIX + stationId);
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as CachedArrivalEntry;
+    if (parsed && Array.isArray(parsed.departures)) {
+      arrivalsStore.set(stationId, parsed);
+      return parsed;
+    }
+  } catch {
+    // Ignore corrupt cache
+  }
+  return undefined;
+}
 
 export interface CachedArrivalEntry {
   departures: NormalizedDeparture[];
@@ -16,19 +46,25 @@ const activeListeners = new Map<string, Set<(arrivals: NormalizedDeparture[]) =>
 const inFlightRequests = new Map<string, Promise<NormalizedDeparture[]>>();
 
 export function getCachedArrivalEntry(stationId: string): CachedArrivalEntry | undefined {
-  return arrivalsStore.get(stationId);
+  return hydrateStationFromMmkv(stationId);
 }
 
 export function getCachedArrivals(stationId: string): NormalizedDeparture[] | undefined {
-  return arrivalsStore.get(stationId)?.departures;
+  return hydrateStationFromMmkv(stationId)?.departures;
 }
 
 export function setCachedArrivals(stationId: string, departures: NormalizedDeparture[]): void {
-  arrivalsStore.set(stationId, {
+  const entry: CachedArrivalEntry = {
     departures,
     fetchedAt: Date.now(),
     error: false,
-  });
+  };
+  arrivalsStore.set(stationId, entry);
+  try {
+    getArrivalsMmkv()?.set(ARRIVALS_MMKV_PREFIX + stationId, JSON.stringify(entry));
+  } catch {
+    // Ignore storage write failure
+  }
   const listeners = activeListeners.get(stationId);
   if (listeners) {
     listeners.forEach(cb => cb(departures));
@@ -49,7 +85,7 @@ export function getActiveSubscriptionCount(stationId: string): number {
   return activeSubscriptions.get(stationId)?.count ?? 0;
 }
 
-export function resetArrivalsStoreForTesting(): void {
+export function clearMemoryArrivalsForTesting(): void {
   for (const [, sub] of activeSubscriptions.entries()) {
     if (sub.mountTimer) clearTimeout(sub.mountTimer);
     if (sub.interval) clearInterval(sub.interval);
@@ -60,6 +96,15 @@ export function resetArrivalsStoreForTesting(): void {
   arrivalsStore.clear();
   inFlightRequests.clear();
   activeListeners.clear();
+}
+
+export function resetArrivalsStoreForTesting(): void {
+  clearMemoryArrivalsForTesting();
+  try {
+    getArrivalsMmkv()?.clearAll();
+  } catch {
+    // Ignore
+  }
 }
 
 export function deleteCachedArrivals(stationId: string): void {
@@ -74,6 +119,11 @@ export function deleteCachedArrivals(stationId: string): void {
   arrivalsStore.delete(stationId);
   inFlightRequests.delete(stationId);
   activeListeners.delete(stationId);
+  try {
+    getArrivalsMmkv()?.remove(ARRIVALS_MMKV_PREFIX + stationId);
+  } catch {
+    // Ignore
+  }
 }
 
 /**
@@ -222,7 +272,7 @@ export function subscribeToStation(
 export function useStationArrivals(stationId: string, options?: UseStationArrivalsOptions) {
   const enabled = options?.enabled ?? true;
   const [entry, setEntry] = useState<CachedArrivalEntry | undefined>(() =>
-    arrivalsStore.get(stationId)
+    hydrateStationFromMmkv(stationId)
   );
 
   // Sync state if another instance or background refresh updated store

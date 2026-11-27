@@ -28,6 +28,7 @@ import {
 } from 'phosphor-react-native'
 import { APP_CONFIG } from '../../config/app.config'
 import { ensureDeviceIdentity } from '../../services/deviceIdentity'
+import { getCachedClaims, setCachedClaims } from '../../services/claimsCache'
 import {
   formatPence,
   isOverdue,
@@ -163,8 +164,10 @@ ReceiptCard.displayName = 'ReceiptCard'
 export default function RefundsHistoryScreen() {
   const router = useRouter()
 
-  const [data, setData] = useState<ClaimsResponse | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCachedClaims = React.useRef(getCachedClaims()).current
+  const [data, setData] = useState<ClaimsResponse | null>(initialCachedClaims)
+  const dataRef = React.useRef<ClaimsResponse | null>(initialCachedClaims)
+  const [loading, setLoading] = useState(!initialCachedClaims)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<FilterKey>('ALL')
@@ -173,14 +176,16 @@ export default function RefundsHistoryScreen() {
   const fetchClaims = useCallback(async (isRefresh = false) => {
     try {
       setError(null)
-      if (!isRefresh) setLoading(true)
+      if (!isRefresh && !dataRef.current) setLoading(true)
       const { userId, apiKey } = await ensureDeviceIdentity()
       const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/claims`, {
         headers: { 'x-user-id': userId, 'x-api-key': apiKey },
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json: ClaimsResponse = await res.json()
+      dataRef.current = json
       setData(json)
+      setCachedClaims(json)
     } catch (e) {
       console.warn('[RefundsHistory] fetch error:', e)
       setError('Could not load claim history. Pull down to refresh.')

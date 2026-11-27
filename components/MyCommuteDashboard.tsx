@@ -367,7 +367,17 @@ export function MyCommuteDashboard() {
   }>();
   const reduceTransparency = useReduceTransparency();
 
-  const [data, setData] = useState<DashboardData>({ lines: [] });
+  const [data, setData] = useState<DashboardData>(() => {
+    const storeLines = Object.values(useLineDataStore.getState().lines);
+    if (storeLines.length > 0) {
+      return { lines: storeLines };
+    }
+    const cached = useUserPreferencesStore.getState().lastKnownData;
+    if (Array.isArray(cached) && cached.length > 0) {
+      return { lines: cached };
+    }
+    return { lines: [] };
+  });
   const [rerouteLine, setRerouteLine] = useState<LineData | null>(null);
   const [rerouteInitialSection, setRerouteInitialSection] = useState<'overview' | 'alternatives'>('overview');
   const lastConsumedNonceRef = useRef<string | null>(null);
@@ -413,6 +423,16 @@ export function MyCommuteDashboard() {
   );
 
   const selectedStations = useMemo(() => pinnedStations || [], [pinnedStations]);
+
+  // Seed data and global line store if MMKV hydrated after initial render
+  useEffect(() => {
+    if (lastKnownData.length > 0) {
+      if (Object.keys(useLineDataStore.getState().lines).length === 0) {
+        useLineDataStore.getState().setLines(lastKnownData);
+      }
+      setData((prev) => (prev.lines.length === 0 ? { lines: lastKnownData } : prev));
+    }
+  }, [lastKnownData]);
 
   const [modalVisible, setModalVisible] = useState(false);
   const [stationModalVisible, setStationModalVisible] = useState(false);

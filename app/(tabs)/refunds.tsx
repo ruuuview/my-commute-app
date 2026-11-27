@@ -52,6 +52,7 @@ import {
 import { useFocusEffect } from 'expo-router'
 import { APP_CONFIG } from '../../config/app.config'
 import { ensureDeviceIdentity } from '../../services/deviceIdentity'
+import { getCachedClaims, setCachedClaims } from '../../services/claimsCache'
 import {
   isOverdue,
   formatPence,
@@ -119,8 +120,10 @@ export default function RefundsScreen() {
   const pinnedStations = useUserPreferencesStore((s) => s.pinnedStations)
   const storeRef = useRef(useUserPreferencesStore)
 
-  const [data, setData] = useState<ClaimsResponse | null>(null)
-  const [loading, setLoading] = useState(true)
+  const initialCachedClaims = useRef(getCachedClaims()).current
+  const [data, setData] = useState<ClaimsResponse | null>(initialCachedClaims)
+  const dataRef = useRef<ClaimsResponse | null>(initialCachedClaims)
+  const [loading, setLoading] = useState(!initialCachedClaims)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [connectSheetVisible, setConnectSheetVisible] = useState(false)
@@ -137,7 +140,7 @@ export default function RefundsScreen() {
     try {
       setError(null)
       let { userId, apiKey } = await ensureDeviceIdentity()
-      if (!isRefresh) setLoading(true)
+      if (!isRefresh && !dataRef.current) setLoading(true)
       let res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/claims`, {
         headers: { 'x-user-id': userId, 'x-api-key': apiKey },
       })
@@ -152,7 +155,9 @@ export default function RefundsScreen() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const json: ClaimsResponse = await res.json()
       setLastEvaluatedAt(json.evaluatedAt || new Date().toISOString())
+      dataRef.current = json
       setData(json)
+      setCachedClaims(json)
       lastFetchTimeRef.current = Date.now()
 
       // Offline-queue flush: any locally-marked-filed claim the server still

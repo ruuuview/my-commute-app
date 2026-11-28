@@ -8,6 +8,10 @@ import type { WithSpringConfig } from "react-native-reanimated";
 // This cubic is slow at the start, steady through the middle, and settles
 // exactly on target at the end of the duration.
 //
+// Paired with ENTER_EXPAND_DELAY = 390ms in notification.consts.ts, which
+// holds the horizontal expansion during the initial drop so the droplet pulls
+// down the stretchy neck before blooming horizontally.
+//
 // The easing function itself is built in the consumer so this module stays
 // free of reanimated value imports (partially mocked suites can import it).
 export const DROP_DURATION_MS = 950;

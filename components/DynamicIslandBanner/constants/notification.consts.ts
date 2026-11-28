@@ -31,9 +31,11 @@ const CONTENT_MIN_SCALE = 0.92;
 const BLUR_INTENSITY = 64;
 const SHADOW_DY = 10;
 const SHADOW_BLUR = 16;
-// Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography)
+// Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography).
+// ENTER_EXPAND_DELAY = 390ms holds the horizontal expansion during the initial drop so the droplet
+// pulls down the stretchy neck before blooming horizontally.
 const ENTER_TINT_DELAY = 140;
-const ENTER_EXPAND_DELAY = 260;
+const ENTER_EXPAND_DELAY = 390;
 const ENTER_REVEAL_DELAY = 360;
 const EXIT_COLLAPSE_DELAY = 80;
 const EXIT_DROP_DELAY = 260;

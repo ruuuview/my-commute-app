@@ -416,8 +416,8 @@ export default function SettingsScreen() {
         onPress: handleRequestNotificationPermission,
       };
     }
-    // Priority 2: Location Blocked (Feature desired but Always not granted)
-    if (locationGranted && !osLocationAlwaysGranted) {
+    // Priority 2: Location Blocked (Corridor set, but Always not granted)
+    if (hasHomeOrWork && !osLocationAlwaysGranted) {
       return {
         id: 'loc_blocked',
         icon: <Warning size={20} color="#FFA500" weight="bold" />,
@@ -480,8 +480,8 @@ export default function SettingsScreen() {
         if (bgStatus.status === ExpoLocation.PermissionStatus.DENIED || !bgStatus.canAskAgain) {
           // iOS will silently drop any prompt request; route directly to Settings alert
           Alert.alert(
-            'Background Location Needed',
-            'To detect when you approach Home or Work stations in the background, set Location to Always in Settings.',
+            'Enable Station Tracking',
+            'Set Location to "Always" in iPhone Settings so My Commute can detect your stations in the background.',
             [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => { }) },
@@ -493,8 +493,8 @@ export default function SettingsScreen() {
         const decision = await requestPermission('locationAlways', 'settings_toggle');
         if (decision !== 'granted') {
           Alert.alert(
-            'Background Location Needed',
-            'To detect when you approach Home or Work stations in the background, set Location to Always in Settings.',
+            'Enable Station Tracking',
+            'Set Location to "Always" in iPhone Settings so My Commute can detect your stations in the background.',
             [
               { text: 'Cancel', style: 'cancel' },
               { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => { }) },

@@ -103,17 +103,17 @@ export function pickPrimerKey(
   nowMs: number = Date.now(),
 ): PrimerKey | null {
   if (missing.length === 0) return null;
-  if (missing.length === 1) return missing[0];
   const last = usePillStore.getState().primerLastShown;
   if (last) {
     if (nowMs < last.at) {
       // Clock moved backwards: do not lock user out
-      return last.key === missing[0] ? missing[1] : missing[0];
+      return last.key === missing[0] ? (missing[1] ?? missing[0]) : missing[0];
     }
     const expiredByTime = nowMs - last.at >= ROTATION_COOLDOWN_MS;
     const expiredBySession = lastForegroundAtMs > last.at;
     if (!expiredByTime && !expiredBySession) return null;
   }
+  if (missing.length === 1) return missing[0];
   // Alternate: show the one that wasn't shown last.
   return last?.key === missing[0] ? missing[1] : missing[0];
 }
@@ -279,11 +279,16 @@ export function evaluate(): void {
   const pillStore = usePillStore.getState();
   const missing = missingKeys();
 
-  // Nothing missing: retire a stale primer pill so it disappears once granted.
-  if (missing.length === 0) {
-    if (pillStore.active?.kind === 'primer') {
+  // Retire a primer pill if its underlying permission was granted
+  if (pillStore.active?.kind === 'primer') {
+    const activeKey = pillStore.active.id === 'primer-locationAlways' ? 'locationAlways' : 'notifications';
+    if (!missing.includes(activeKey as PrimerKey)) {
       pillStore.clearPill();
     }
+  }
+
+  // Nothing missing: nothing more to evaluate
+  if (missing.length === 0) {
     return;
   }
 
@@ -298,7 +303,7 @@ export function evaluate(): void {
     const handleTap = () => {
       useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
       if (getPrimerRequest() !== null) return;
-      void requestPermission(key, PILL_TRIGGER).then((decision) => {
+      void requestPermission(key, PILL_TRIGGER, { primer: false }).then((decision) => {
         if (decision === 'deferred' || decision === 'denied') {
           void Linking.openSettings();
         }

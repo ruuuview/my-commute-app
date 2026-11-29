@@ -125,4 +125,12 @@ describe('Settings Delivery Mode & Alert Configuration Invariants', () => {
     expect(typeof LiveActivityService.stopPreviewActivity).toBe('function');
     await expect(LiveActivityService.stopPreviewActivity()).resolves.not.toThrow();
   });
+
+  test('Settings file uses polished Enable Station Tracking alert copy and surfaces location attention row', () => {
+    const content = fs.readFileSync(settingsPath, 'utf8');
+    expect(content).toContain("'Enable Station Tracking'");
+    expect(content).toContain('Set Location to "Always" in iPhone Settings');
+    expect(content).not.toContain("'Background Location Needed'");
+    expect(content).toContain('hasHomeOrWork && !osLocationAlwaysGranted');
+  });
 });

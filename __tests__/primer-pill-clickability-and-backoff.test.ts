@@ -388,7 +388,11 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       pill?.onAction?.();
       await new Promise((r) => setTimeout(r, 0));
 
-      expect(reqSpy).toHaveBeenCalled();
+      expect(reqSpy).toHaveBeenCalledWith(
+        'notifications',
+        expect.any(String),
+        expect.objectContaining({ primer: false })
+      );
       expect(openSettingsSpy).toHaveBeenCalledTimes(1);
 
       reqSpy.mockResolvedValueOnce('denied');
@@ -596,6 +600,50 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       noteAppForeground(currentTime);
       evaluate();
       expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+    });
+
+    it('suppresses second permission in same session even after first permission is granted', () => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { evaluate, noteAppForeground } = require('../hooks/usePrimerPill');
+      const now = Date.now();
+      noteAppForeground(now);
+
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // Session 1: notifications shown
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-notifications');
+
+      // User grants notifications
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'granted', lastAskedAt: now, askCount: 1 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      // 10 seconds later in the SAME session:
+      jest.spyOn(Date, 'now').mockReturnValue(now + 10 * 1000);
+      evaluate();
+
+      // Second permission (locationAlways) must NOT drop immediately!
+      expect(usePillStore.getState().active).toBeNull();
+
+      // On next app open: second permission is allowed to show
+      const nextOpen = now + 5 * 60 * 1000;
+      jest.spyOn(Date, 'now').mockReturnValue(nextOpen);
+      noteAppForeground(nextOpen);
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
     });
   });
 });

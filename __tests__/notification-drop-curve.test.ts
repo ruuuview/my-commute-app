@@ -1,11 +1,9 @@
 import fs from 'fs';
 import path from 'path';
 
-// Gate for the ambient pill's entry motion. The previous spring config
-// (duration 1150, dampingRatio 0.92) covered most of the drop in the first
-// quarter of its duration and then crawled, which read as a sudden plunge.
-// The entry drop must now be driven by a timing curve that spreads motion
-// across the whole duration.
+// Gate for the ambient pill's entry motion. The entry drop must now be driven
+// by a spring (ENTER_DROP_SPRING) to match the organic exit feel, replacing
+// the previous withTiming + cubic bezier driver.
 
 const springsPath = path.resolve(
   __dirname,
@@ -16,59 +14,50 @@ const timelinePath = path.resolve(
   '../components/DynamicIslandBanner/hooks/use-notification-timeline.ts',
 );
 
-/** Solves a CSS-style cubic-bezier(x1, y1, x2, y2) for y at a given x. */
-function cubicBezierY(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  x: number,
-): number {
-  const bezierX = (t: number) =>
-    3 * (1 - t) * (1 - t) * t * x1 + 3 * (1 - t) * t * t * x2 + t * t * t;
-  const bezierY = (t: number) =>
-    3 * (1 - t) * (1 - t) * t * y1 + 3 * (1 - t) * t * t * y2 + t * t * t;
-
-  let low = 0;
-  let high = 1;
-  for (let i = 0; i < 60; i += 1) {
-    const mid = (low + high) / 2;
-    if (bezierX(mid) < x) {
-      low = mid;
-    } else {
-      high = mid;
-    }
-  }
-  return bezierY((low + high) / 2);
-}
-
-function readDropCurve(): { duration: number; curve: number[] } {
-  const source = fs.readFileSync(springsPath, 'utf8');
-
-  const curveMatch = source.match(
-    /DROP_CURVE(?:\s*:\s*\[[^\]]*\])?\s*=\s*\[([^\]]+)\]/,
-  );
-  expect(curveMatch).not.toBeNull();
-  const curve = curveMatch![1]
-    .split(',')
-    .map((value) => Number(value.trim()));
-  expect(curve).toHaveLength(4);
-
-  const durationMatch = source.match(/DROP_DURATION_MS\s*=\s*(\d+)/);
-  expect(durationMatch).not.toBeNull();
-  const duration = Number(durationMatch![1]);
-
-  return { duration, curve };
-}
-
-describe('Notification entry drop glides instead of plunging', () => {
-  it('drives the entry drop with a timing curve instead of a front-loaded spring', () => {
+describe('Notification entry drop uses spring instead of timing curve', () => {
+  it('drives the entry drop with withSpring(1, ENTER_DROP_SPRING)', () => {
     const timeline = fs.readFileSync(timelinePath, 'utf8');
     expect(timeline).toMatch(
-      /drop\.value\s*=\s*withTiming\(1,\s*\{[\s\S]{0,200}?duration:\s*DROP_DURATION_MS[\s\S]{0,200}?easing:\s*Easing\.bezier\(\.\.\.DROP_CURVE\)/,
+      /drop\.value\s*=\s*withSpring\(1,\s*ENTER_DROP_SPRING\)/,
     );
-    expect(timeline).not.toMatch(/drop\.value\s*=\s*withSpring\(1,/);
-    expect(timeline).not.toContain('DROP_SPRING');
+  });
+
+  it('does NOT use withTiming for the entry drop (except reduceMotion branch)', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+
+    // The reduceMotion branch (lines ~131-136) is allowed to use withTiming.
+    // Strip it out, then assert no withTiming drives drop.value = ... (1, ...).
+    const withoutReduceMotion = timeline.replace(
+      /if\s*\(reduceMotion\)\s*\{[\s\S]*?return;\s*\}/,
+      '',
+    );
+    expect(withoutReduceMotion).not.toMatch(
+      /drop\.value\s*=\s*withTiming\(1,/,
+    );
+  });
+
+  it('exports ENTER_DROP_SPRING from springs.ts with correct damping band', () => {
+    const springs = fs.readFileSync(springsPath, 'utf8');
+    expect(springs).toContain('ENTER_DROP_SPRING');
+
+    const dampingMatch = springs.match(
+      /ENTER_DROP_SPRING[\s\S]*?dampingRatio:\s*([\d.]+)/,
+    );
+    expect(dampingMatch).not.toBeNull();
+    const dampingRatio = Number(dampingMatch![1]);
+    expect(dampingRatio).toBeGreaterThanOrEqual(0.75);
+    expect(dampingRatio).toBeLessThanOrEqual(0.85);
+  });
+
+  it('exports ENTER_DROP_SPRING with duration in the established band', () => {
+    const springs = fs.readFileSync(springsPath, 'utf8');
+    const durationMatch = springs.match(
+      /ENTER_DROP_SPRING[\s\S]*?duration:\s*(\d+)/,
+    );
+    expect(durationMatch).not.toBeNull();
+    const duration = Number(durationMatch![1]);
+    expect(duration).toBeGreaterThanOrEqual(600);
+    expect(duration).toBeLessThanOrEqual(900);
   });
 
   it('keeps the spring config module free of reanimated value imports', () => {
@@ -77,35 +66,8 @@ describe('Notification entry drop glides instead of plunging', () => {
     expect(springs).not.toContain('Easing.bezier');
   });
 
-  it('uses a cubic curve that is slow at the start and steady through the middle', () => {
-    const { curve } = readDropCurve();
-    const [x1, y1, x2, y2] = curve;
-
-    // No plunge: less than 30% of the distance in the first quarter of the time.
-    expect(cubicBezierY(x1, y1, x2, y2, 0.25)).toBeLessThan(0.3);
-    // Steady glide: roughly half the distance by the midpoint.
-    const halfway = cubicBezierY(x1, y1, x2, y2, 0.5);
-    expect(halfway).toBeGreaterThan(0.35);
-    expect(halfway).toBeLessThan(0.75);
-    // Settles onto the target through the tail instead of stopping early.
-    expect(cubicBezierY(x1, y1, x2, y2, 0.9)).toBeGreaterThan(0.85);
-    expect(cubicBezierY(x1, y1, x2, y2, 0.99)).toBeGreaterThan(0.97);
-  });
-
-  it('keeps the entry duration in the established choreography band', () => {
-    const { duration } = readDropCurve();
-    expect(duration).toBeGreaterThanOrEqual(600);
-    expect(duration).toBeLessThanOrEqual(1150);
-  });
-
-  it('moves monotonically forward so the droplet never jumps backwards', () => {
-    const { curve } = readDropCurve();
-    const [x1, y1, x2, y2] = curve;
-    let previous = 0;
-    for (let step = 1; step <= 20; step += 1) {
-      const value = cubicBezierY(x1, y1, x2, y2, step / 20);
-      expect(value).toBeGreaterThanOrEqual(previous);
-      previous = value;
-    }
+  it('imports ENTER_DROP_SPRING in the timeline hook', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    expect(timeline).toMatch(/import[\s\S]*?ENTER_DROP_SPRING[\s\S]*?from\s+['"]\.\.\/conf\/springs['"]/);
   });
 });

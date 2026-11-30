@@ -32,11 +32,11 @@ const BLUR_INTENSITY = 64;
 const SHADOW_DY = 10;
 const SHADOW_BLUR = 16;
 // Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography).
-// ENTER_EXPAND_DELAY = 390ms holds the horizontal expansion during the initial drop so the droplet
-// pulls down the stretchy neck before blooming horizontally.
-const ENTER_TINT_DELAY = 140;
-const ENTER_EXPAND_DELAY = 390;
-const ENTER_REVEAL_DELAY = 360;
+// ENTER_EXPAND_DELAY = 280ms syncs with the spring's front-loaded velocity profile:
+// max velocity at t=0 means the droplet stretches the neck early, so expansion starts sooner.
+const ENTER_TINT_DELAY = 60;
+const ENTER_EXPAND_DELAY = 280;
+const ENTER_REVEAL_DELAY = 260;
 const EXIT_COLLAPSE_DELAY = 80;
 const EXIT_DROP_DELAY = 260;
 const AUTO_DISMISS = 6000;

@@ -32,11 +32,14 @@ const BLUR_INTENSITY = 64;
 const SHADOW_DY = 10;
 const SHADOW_BLUR = 16;
 // Staggered entry and exit timings - symmetric fluid morph (mirrors smooth exit choreography).
-// ENTER_EXPAND_DELAY = 280ms syncs with the spring's front-loaded velocity profile:
-// max velocity at t=0 means the droplet stretches the neck early, so expansion starts sooner.
-const ENTER_TINT_DELAY = 60;
-const ENTER_EXPAND_DELAY = 280;
-const ENTER_REVEAL_DELAY = 260;
+// ENTER_DROP_DELAY = 60ms allows Metal/Skia GPU and BlurView allocation before physical motion starts.
+// ENTER_TINT_DELAY = 120ms trails drop by 60ms during the vertical plunge.
+// ENTER_REVEAL_DELAY = 370ms begins text fade-in 20ms before horizontal bloom.
+// ENTER_EXPAND_DELAY = 390ms holds horizontal expansion until drop reaches NECK_BREAK (0.82) + 70ms GPU settle margin.
+const ENTER_DROP_DELAY = 60;
+const ENTER_TINT_DELAY = 120;
+const ENTER_EXPAND_DELAY = 390;
+const ENTER_REVEAL_DELAY = 370;
 const EXIT_COLLAPSE_DELAY = 80;
 const EXIT_DROP_DELAY = 260;
 const AUTO_DISMISS = 6000;
@@ -70,6 +73,7 @@ export {
   DROP_TINT_END,
   DROP_TINT_START,
   EDGE_MARGIN,
+  ENTER_DROP_DELAY,
   ENTER_EXPAND_DELAY,
   ENTER_REVEAL_DELAY,
   ENTER_TINT_DELAY,
@@ -120,6 +124,7 @@ export default {
   DROP_TINT_END,
   DROP_TINT_START,
   EDGE_MARGIN,
+  ENTER_DROP_DELAY,
   ENTER_EXPAND_DELAY,
   ENTER_REVEAL_DELAY,
   ENTER_TINT_DELAY,

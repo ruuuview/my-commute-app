@@ -15,10 +15,10 @@ const timelinePath = path.resolve(
 );
 
 describe('Notification entry drop uses spring instead of timing curve', () => {
-  it('drives the entry drop with withSpring(1, ENTER_DROP_SPRING)', () => {
+  it('drives the entry drop with withSpring(1, ENTER_DROP_SPRING) preceded by cold-mount buffer', () => {
     const timeline = fs.readFileSync(timelinePath, 'utf8');
     expect(timeline).toMatch(
-      /drop\.value\s*=\s*withSpring\(1,\s*ENTER_DROP_SPRING\)/,
+      /drop\.value\s*=\s*withDelay\(\s*ENTER_DROP_DELAY,\s*withSpring\(1,\s*ENTER_DROP_SPRING\)\s*\)/,
     );
   });
 
@@ -69,5 +69,16 @@ describe('Notification entry drop uses spring instead of timing curve', () => {
   it('imports ENTER_DROP_SPRING in the timeline hook', () => {
     const timeline = fs.readFileSync(timelinePath, 'utf8');
     expect(timeline).toMatch(/import[\s\S]*?ENTER_DROP_SPRING[\s\S]*?from\s+['"]\.\.\/conf\/springs['"]/);
+  });
+
+  it('imports ENTER_DROP_DELAY in the timeline hook and exports it from notification.consts', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    expect(timeline).toMatch(/import[\s\S]*?ENTER_DROP_DELAY[\s\S]*?from\s+['"]\.\.\/constants\/notification\.consts['"]/);
+    const constsPath = path.resolve(__dirname, '../components/DynamicIslandBanner/constants/notification.consts.ts');
+    const consts = fs.readFileSync(constsPath, 'utf8');
+    expect(consts).toMatch(/ENTER_DROP_DELAY\s*=\s*60/);
+    expect(consts).toMatch(/ENTER_TINT_DELAY\s*=\s*120/);
+    expect(consts).toMatch(/ENTER_REVEAL_DELAY\s*=\s*370/);
+    expect(consts).toMatch(/ENTER_EXPAND_DELAY\s*=\s*390/);
   });
 });

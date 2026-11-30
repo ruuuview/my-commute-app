@@ -36,8 +36,10 @@ const Content: React.FC<INotificationContent> &
 
     const [interactive, setInteractive] = useState(false);
 
+    // Enable interaction only after the entrance animation has settled (>= 0.98).
+    // Gating at >= 0.98 prevents any mid-flight React state re-render during card expansion.
     useAnimatedReaction(
-      () => (reveal ? reveal.value > 0.6 : false),
+      () => (reveal ? reveal.value >= 0.98 : false),
       (val, prev) => {
         'worklet';
         if (val !== prev) {

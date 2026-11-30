@@ -8,6 +8,7 @@ import {
 } from '../conf/springs';
 import {
   AUTO_DISMISS,
+  ENTER_DROP_DELAY,
   ENTER_EXPAND_DELAY,
   ENTER_REVEAL_DELAY,
   ENTER_TINT_DELAY,
@@ -32,7 +33,7 @@ import {
 
 const ENTER_SETTLE_MS = Math.max(
   ENTER_EXPAND_DELAY + (EXPAND_SPRING.duration ?? 0),
-  ENTER_REVEAL_DELAY + 180,
+  ENTER_REVEAL_DELAY + 280,
 );
 
 const useNotificationTimeline = ({
@@ -134,7 +135,7 @@ const useNotificationTimeline = ({
       return;
     }
 
-    drop.value = withSpring(1, ENTER_DROP_SPRING);
+    drop.value = withDelay(ENTER_DROP_DELAY, withSpring(1, ENTER_DROP_SPRING));
     tint.value = withDelay(ENTER_TINT_DELAY, withSpring(1, TINT_SPRING));
     expand.value = withDelay(
       ENTER_EXPAND_DELAY,

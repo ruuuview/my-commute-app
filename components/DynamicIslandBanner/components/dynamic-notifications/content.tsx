@@ -1,9 +1,9 @@
-import React, { memo, useState } from "react";
+import React, { memo } from "react";
 import { StyleSheet } from "react-native";
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { GestureDetector } from "react-native-gesture-handler";
-import Animated, { useAnimatedReaction, runOnJS } from "react-native-reanimated";
+import Animated from "react-native-reanimated";
 
 import { GLASS } from '../../../../theme/colors';
 import { NotificationBody } from '../ui/notification-body';
@@ -32,22 +32,8 @@ const Content: React.FC<INotificationContent> &
       resume,
       islandColor,
       reduceMotion,
+      interactive,
     } = useDynamicNotifications();
-
-    const [interactive, setInteractive] = useState(false);
-
-    // Enable interaction only after the entrance animation has settled (>= 0.98).
-    // Gating at >= 0.98 prevents any mid-flight React state re-render during card expansion.
-    useAnimatedReaction(
-      () => (reveal ? reveal.value >= 0.98 : false),
-      (val, prev) => {
-        'worklet';
-        if (val !== prev) {
-          runOnJS(setInteractive)(val);
-        }
-      },
-      [],
-    );
 
     const s = useNotificationContentStyle({
       geometry,

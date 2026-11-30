@@ -7,7 +7,7 @@ import type { WithSpringConfig } from "react-native-reanimated";
 // mechanical compared to the spring-driven exit. This spring has max velocity
 // at t=0 and settles organically, creating a symmetrical enter/exit feel.
 //
-// Paired with ENTER_DROP_DELAY = 60ms and ENTER_EXPAND_DELAY = 390ms in notification.consts.ts
+// Paired with ENTER_DROP_DELAY = 60ms and ENTER_EXPAND_DELAY = 340ms in notification.consts.ts
 // to decouple vertical droplet plunge from horizontal card bloom.
 const ENTER_DROP_SPRING: WithSpringConfig = {
   duration: 780,

@@ -10,6 +10,7 @@ interface INotificationTimeline {
   dragY: SharedValue<number>;
   notification: IDynamicNotification | null;
   isVisible: boolean;
+  interactive: boolean;
   trigger: (notification: IDynamicNotification) => void;
   dismiss: () => void;
   dismissAll: () => void;

@@ -51,6 +51,7 @@ const useNotificationTimeline = ({
     null,
   );
   const [isVisible, setIsVisible] = useState(false);
+  const [interactive, setInteractive] = useState(false);
   const [session, setSession] = useState(0);
 
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -106,6 +107,7 @@ const useNotificationTimeline = ({
       reveal.value = 0;
       tint.value = 0;
       dragY.value = 0;
+      setInteractive(false);
 
       const fallback = duration === undefined ? AUTO_DISMISS : duration;
       const lifetime = next.duration === undefined ? fallback : next.duration;
@@ -131,7 +133,10 @@ const useNotificationTimeline = ({
       drop.value = withTiming(1, { duration: 200 });
       expand.value = withTiming(1, { duration: 200 });
       tint.value = withTiming(1, { duration: 200 });
-      reveal.value = withTiming(1, { duration: 200 });
+      reveal.value = withTiming(1, { duration: 200 }, (finished?: boolean) => {
+        'worklet';
+        if (finished) runOnJS(setInteractive)(true);
+      });
       return;
     }
 
@@ -143,7 +148,10 @@ const useNotificationTimeline = ({
     );
     reveal.value = withDelay(
       ENTER_REVEAL_DELAY,
-      withTiming(1, { duration: 280 }),
+      withTiming(1, { duration: 280 }, (finished) => {
+        'worklet';
+        if (finished) runOnJS(setInteractive)(true);
+      }),
     );
   }, [session, drop, expand, reveal, tint, reduceMotion]);
 
@@ -160,6 +168,7 @@ const useNotificationTimeline = ({
     queued.current = null;
     exiting.current = false;
     setIsVisible(false);
+    setInteractive(false);
 
     if (next) {
       enter(next);
@@ -178,6 +187,7 @@ const useNotificationTimeline = ({
     }
 
     exiting.current = true;
+    setInteractive(false);
     clearTimer();
 
     if (reduceMotion) {
@@ -284,8 +294,13 @@ const useNotificationTimeline = ({
       if (timer.current) {
         clearTimeout(timer.current);
       }
+      cancelAnimation(drop);
+      cancelAnimation(expand);
+      cancelAnimation(reveal);
+      cancelAnimation(tint);
+      cancelAnimation(dragY);
     };
-  }, []);
+  }, [dragY, drop, expand, reveal, tint]);
 
   return {
     drop,
@@ -295,6 +310,7 @@ const useNotificationTimeline = ({
     dragY,
     notification,
     isVisible,
+    interactive,
     trigger,
     dismiss,
     dismissAll,

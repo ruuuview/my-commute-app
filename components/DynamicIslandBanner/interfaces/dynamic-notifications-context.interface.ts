@@ -21,6 +21,7 @@ interface IDynamicNotificationsContext extends IDynamicNotificationsTheme {
   pause: () => void;
   resume: () => void;
   isVisible: boolean;
+  interactive: boolean;
   notification: IDynamicNotification | null;
   layout: INotificationLayout;
   geometry: DerivedValue<INotificationGeometry>;

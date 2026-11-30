@@ -78,7 +78,57 @@ describe('Notification entry drop uses spring instead of timing curve', () => {
     const consts = fs.readFileSync(constsPath, 'utf8');
     expect(consts).toMatch(/ENTER_DROP_DELAY\s*=\s*60/);
     expect(consts).toMatch(/ENTER_TINT_DELAY\s*=\s*120/);
-    expect(consts).toMatch(/ENTER_REVEAL_DELAY\s*=\s*370/);
-    expect(consts).toMatch(/ENTER_EXPAND_DELAY\s*=\s*390/);
+    expect(consts).toMatch(/ENTER_REVEAL_DELAY\s*=\s*320/);
+    expect(consts).toMatch(/ENTER_EXPAND_DELAY\s*=\s*340/);
+  });
+
+  it('does not re-render content during entry animation with useAnimatedReaction', () => {
+    const contentPath = path.resolve(
+      __dirname,
+      '../components/DynamicIslandBanner/components/dynamic-notifications/content.tsx',
+    );
+    const content = fs.readFileSync(contentPath, 'utf8');
+    expect(content).not.toContain('useAnimatedReaction');
+  });
+
+  it('enables interaction in timeline hook completion callback when reveal finishes', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    expect(timeline).toMatch(
+      /reveal\.value\s*=\s*withDelay\(\s*ENTER_REVEAL_DELAY,\s*withTiming\(1,\s*\{\s*duration:\s*280\s*\},\s*\(finished\)?\s*=>\s*\{[\s\S]*?if\s*\(\s*finished\s*\)\s*runOnJS\(setInteractive\)\(true\);?/,
+    );
+  });
+
+  it('enables interaction in reduceMotion branch completion callback', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    expect(timeline).toMatch(
+      /if\s*\(reduceMotion\)\s*\{[\s\S]*?reveal\.value\s*=\s*withTiming\(1,\s*\{\s*duration:\s*200\s*\},\s*\([^)]*\)\s*=>\s*\{[\s\S]*?if\s*\(\s*finished\s*\)\s*runOnJS\(setInteractive\)\(true\);?/,
+    );
+  });
+
+  it('binds pointerEvents in content.tsx strictly to interactive && isVisible', () => {
+    const contentPath = path.resolve(
+      __dirname,
+      '../components/DynamicIslandBanner/components/dynamic-notifications/content.tsx',
+    );
+    const content = fs.readFileSync(contentPath, 'utf8');
+    expect(content).toMatch(/pointerEvents=\{interactive\s*&&\s*isVisible\s*\?\s*['"]auto['"]\s*:\s*['"]none['"]\}/);
+  });
+
+  it('resets interactivity to false on enter, exit, and settle in timeline hook', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    const enterMatch = timeline.match(/const\s+enter\s*=\s*useCallback\([\s\S]*?setInteractive\(false\);/);
+    expect(enterMatch).not.toBeNull();
+    const exitMatch = timeline.match(/const\s+exit\s*=\s*useCallback\([\s\S]*?setInteractive\(false\);/);
+    expect(exitMatch).not.toBeNull();
+    const settleMatch = timeline.match(/const\s+settle\s*=\s*useCallback\([\s\S]*?setInteractive\(false\);/);
+    expect(settleMatch).not.toBeNull();
+  });
+
+  it('cancels active animations on unmount in timeline hook', () => {
+    const timeline = fs.readFileSync(timelinePath, 'utf8');
+    expect(timeline).toMatch(/cancelAnimation\(drop\);/);
+    expect(timeline).toMatch(/cancelAnimation\(expand\);/);
+    expect(timeline).toMatch(/cancelAnimation\(reveal\);/);
+    expect(timeline).toMatch(/cancelAnimation\(tint\);/);
   });
 });

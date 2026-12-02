@@ -26,7 +26,7 @@ import { useEffect } from 'react';
 import { AppState, Linking } from 'react-native';
 import type { AppStateStatus } from 'react-native';
 import { showMorphPill, usePillStore } from '../store/pillStore';
-import { useUserPreferencesStore } from '../store/userPreferencesStore';
+import { useUserPreferencesStore, onFinishHydration } from '../store/userPreferencesStore';
 import { useLineDataStore } from '../store/lineDataStore';
 import { getSeverityLabel } from '../utils/getSeverityColor';
 import { track } from '../services/analyticsService';
@@ -117,10 +117,15 @@ export const MAX_PRIMER_DISMISSALS = 3;
  * 24-hour lockout killed Day 1 conversion (a commuter who denied alerts never
  * saw Lock Screen tracking for the rest of the day), while an hour still
  * keeps the pill quiet through the session in which it was dismissed.
- * Second dismissal: a full week.
+ * Second dismissal: 24 hours OR the 4th real app open, whichever comes first —
+ * long enough to respect an explicit second "no", short enough that the primer
+ * still re-arms for a commuter who keeps opening the app on a later day.
  */
 export const FIRST_DISMISSAL_COOLDOWN_MS = 60 * 60 * 1000;
-export const SECOND_DISMISSAL_COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000;
+export const SECOND_DISMISSAL_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+
+/** Second dismissal also re-arms on the 4th real app open (sessionCount delta). */
+export const SECOND_DISMISSAL_MIN_OPENS = 4;
 
 /**
  * Session boundary for the first-dismissal cooldown: the last time the app
@@ -158,7 +163,17 @@ export function noteAppStateChange(next: AppStateStatus): void {
     // The re-arm must surface the pill on its own; waiting for an unrelated
     // store tick would make the next-app-open rule feel inert.
     if (graceElapsed) {
-      evaluate();
+      void Promise.resolve()
+        .then(() => refreshPermissionStateFromOs?.())
+        .then(() => {
+          // Guard again after the async hop: a remount may have restarted the
+          // grace window while the OS refresh was in flight.
+          if (graceElapsed) evaluate();
+        })
+        .catch(() => {
+          // A rejected OS refresh must never surface as an unhandled rejection;
+          // the next store tick or app open will retry the evaluation.
+        });
     }
   }
 }
@@ -188,9 +203,18 @@ export function noteLaunchForeground(nowMs: number = Date.now()): void {
   }
   launchForegroundStamped = true;
   noteAppForeground(nowMs);
-  const persistedLast = useUserPreferencesStore.getState().primerLastShown;
-  if (persistedLast && !usePillStore.getState().primerLastShown) {
-    usePillStore.setState({ primerLastShown: persistedLast });
+  const syncPrimerLastShown = () => {
+    const persistedLast = useUserPreferencesStore.getState().primerLastShown;
+    if (persistedLast && !usePillStore.getState().primerLastShown) {
+      usePillStore.setState({ primerLastShown: persistedLast });
+    }
+  };
+  // Hydration fallback: if the store isn't hydrated yet, defer the primerLastShown
+  // sync until persisted state is available (cold-start recovery).
+  if (useUserPreferencesStore.getState()._hasHydrated) {
+    syncPrimerLastShown();
+  } else {
+    onFinishHydration(syncPrimerLastShown);
   }
 }
 
@@ -210,7 +234,7 @@ export function _resetForegroundClock(): void {
 
 /**
  * True when any watched line (`selectedLines`) has an active delay or closure.
- * Used to wake up a primer early during the 1h / 7d cooldown windows.
+ * Used to wake up a primer early during the 1h / 24h cooldown windows.
  */
 function hasActiveWatchedDisruption(): boolean {
   const selectedLines = useUserPreferencesStore.getState().selectedLines ?? [];
@@ -261,7 +285,20 @@ export function canShowPrimerNow(nowMs: number = Date.now()): boolean {
     return nowMs - lastDismissedAt >= FIRST_DISMISSAL_COOLDOWN_MS;
   }
 
-  return nowMs - lastDismissedAt >= SECOND_DISMISSAL_COOLDOWN_MS;
+  // Second dismissal: 24h OR the 4th real open (sessionCount delta >= 4),
+  // whichever comes first. sessionCount only increments on real opens
+  // (>60s away), so the delta naturally ignores <60s app-switches.
+  const sessionCount = userPrefs.sessionCount ?? 0;
+  const dismissalSession = userPrefs.primerDismissalSessionCount;
+  if (nowMs - lastDismissedAt >= SECOND_DISMISSAL_COOLDOWN_MS) {
+    return true;
+  }
+  // Legacy rows predate the session snapshot. There is no strike boundary to
+  // count from, so only the 24h clock may re-arm — never an assumed session 0.
+  if (dismissalSession == null) {
+    return false;
+  }
+  return sessionCount - dismissalSession >= SECOND_DISMISSAL_MIN_OPENS;
 }
 
 export function evaluate(): void {
@@ -305,7 +342,6 @@ export function evaluate(): void {
     const hadActiveId = usePillStore.getState().active?.id;
 
     const handleTap = () => {
-      useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
       track('primer_pill_tapped', { key, osState });
       if (settingsOnly) {
         track('primer_pill_settings_opened', { key, osState });
@@ -340,14 +376,20 @@ export function evaluate(): void {
 }
 
 /** Initial grace period on app launch before evaluating ambient primer pills. */
-export const APP_LAUNCH_GRACE_DELAY_MS = 4_000;
+export const APP_LAUNCH_GRACE_DELAY_MS = 6_000;
 
-/** True once the 4s grace timer has explicitly fired. */
+/** True once the 6s launch grace has fired for this process. */
 let graceElapsed = false;
 
 /** Reset boot state — exported for tests. */
 export function _resetBootGrace(): void {
   graceElapsed = false;
+}
+
+/** Resets process-wide primer grace and foreground tracking when restarting onboarding. */
+export function resetPrimerSession(): void {
+  _resetBootGrace();
+  _resetForegroundClock();
 }
 
 /** Force the grace flag — exported for tests that exercise the AppState path. */
@@ -358,7 +400,11 @@ export function _setGraceElapsedForTests(value: boolean): void {
 export function usePrimerPill(): void {
   useEffect(() => {
     let mounted = true;
-    graceElapsed = false;
+
+    // Process-wide AppState bridge: installed once and never removed per-effect,
+    // so background -> active returns are never dropped while Radar/modals/drag
+    // unmount and remount PillTriggers.
+    ensureAppStateTracking();
 
     // This cold start is an app-open boundary for the first-dismissal cooldown.
     // Latched once per process: PillTriggers remounts on every modal/drag
@@ -369,14 +415,7 @@ export function usePrimerPill(): void {
     // before the initial pill drop.
     const refreshPromise = Promise.resolve(refreshPermissionStateFromOs?.()).catch(() => {});
 
-    // A real return from background is an app open: the first primer re-arms
-    // even if the 1-hour window has not elapsed yet.
-    const appStateSubscription = AppState.addEventListener(
-      'change',
-      noteAppStateChange,
-    );
-
-    // Let the app open and settle cleanly — 4 seconds dashboard presence
+    // Let the app open and settle cleanly — 6 seconds dashboard presence
     const timer = setTimeout(() => {
       graceElapsed = true;
       void refreshPromise.then(() => {
@@ -387,23 +426,26 @@ export function usePrimerPill(): void {
     }, APP_LAUNCH_GRACE_DELAY_MS);
 
     const unsubscribeStatus = usePermissionOrchestrator.subscribe(() => {
-      if (!graceElapsed) return; // Enforce 4s grace
+      if (!graceElapsed) return; // Enforce 6s grace
       evaluate();
     });
     const unsubscribePrimer = subscribePrimer(() => {
-      if (!graceElapsed) return; // Enforce 4s grace
+      if (!graceElapsed) return; // Enforce 6s grace
       evaluate();
     });
     const unsubscribeLines = useLineDataStore.subscribe(() => {
-      if (!graceElapsed) return; // Enforce 4s grace
+      if (!graceElapsed) return; // Enforce 6s grace
       evaluate();
     });
 
     return () => {
       mounted = false;
       clearTimeout(timer);
-      graceElapsed = false;
-      appStateSubscription.remove();
+      // The launch grace is process-wide: it must stay elapsed across
+      // PillTriggers remounts so a background -> active return during a modal
+      // or card drag still evaluates with the process-wide AppState bridge.
+      // NOTE: do NOT remove the process-wide AppState listener here — it outlives
+      // this effect so background -> active returns are never lost.
       unsubscribeStatus();
       unsubscribePrimer();
       unsubscribeLines();

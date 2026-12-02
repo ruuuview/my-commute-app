@@ -11,7 +11,6 @@ import {
 } from '../hooks/usePrimerPill';
 import * as analyticsService from '../services/analyticsService';
 import * as useReduceTransparencyModule from '../hooks/useReduceTransparency';
-import { MORPH_PILL_GLASS } from '../theme/colors';
 import type { DerivedValue, SharedValue } from 'react-native-reanimated';
 import type { IDynamicNotificationsContext } from '../components/DynamicIslandBanner/interfaces/dynamic-notifications-context.interface';
 import type { INotificationGeometry } from '../components/DynamicIslandBanner/interfaces/notification-geometry.interface';
@@ -71,15 +70,6 @@ jest.mock('expo-blur', () => {
         accessibilityLabel: `blur:${props.tint}:${props.intensity}`,
         style: props.style,
       }),
-  };
-});
-
-jest.mock('expo-linear-gradient', () => {
-  const ReactLib = jest.requireActual<typeof import('react')>('react');
-  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return {
-    LinearGradient: (props: { style?: StyleProp<ViewStyle> }) =>
-      ReactLib.createElement(View, { testID: 'morph-pill-sheen', style: props.style }),
   };
 });
 
@@ -307,7 +297,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
       };
     }
 
-    it('renders MORPH_PILL_GLASS BlurView and announces actionLabel + swipe hint when Reduce Transparency is OFF', async () => {
+    it('renders native GlassView glassEffectStyle="clear" with zero dark wash when Reduce Transparency is OFF and native glass is ready', async () => {
       jest.spyOn(useReduceTransparencyModule, 'useReduceTransparency').mockReturnValue(false);
       const ctx = makeContext();
       const screen = await render(
@@ -316,18 +306,21 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         </DynamicNotificationsContext.Provider>,
       );
 
-      const blur = screen.getByTestId('morph-pill-blur-view');
-      expect(blur.props.accessibilityLabel).toBe(
-        `blur:${MORPH_PILL_GLASS.blurTint}:${MORPH_PILL_GLASS.blurIntensity}`,
-      );
-      expect(screen.getByTestId('morph-pill-sheen')).toBeTruthy();
+      // Native clear glass mounts (iOS 26+ equivalent), no BlurView fallback
+      const glass = screen.getByTestId('mock-glass-view');
+      expect(glass.props.glassEffectStyle).toBe('clear');
+      expect(glass.props.colorScheme).toBeUndefined();
+      expect(glass.props.tintColor).toBeUndefined();
+      expect(screen.queryByTestId('morph-pill-blur-view')).toBeNull();
 
       const tree = JSON.stringify(screen.toJSON());
       expect(tree).toContain('Allow Notifications');
       expect(tree).toContain('swipe up to dismiss');
+      expect(tree).not.toContain('colorScheme="dark"');
+      expect(tree).not.toContain('tintOverlay');
     });
 
-    it('omits BlurView and sheen and renders solid #1C1C1E when Reduce Transparency is ON', async () => {
+    it('omits BlurView and GlassView and renders solid #1C1C1E when Reduce Transparency is ON', async () => {
       jest.spyOn(useReduceTransparencyModule, 'useReduceTransparency').mockReturnValue(true);
       const ctx = makeContext();
       const screen = await render(
@@ -337,7 +330,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
       );
 
       expect(screen.queryByTestId('morph-pill-blur-view')).toBeNull();
-      expect(screen.queryByTestId('morph-pill-sheen')).toBeNull();
+      expect(screen.queryByTestId('mock-glass-view')).toBeNull();
       expect(JSON.stringify(screen.toJSON())).toContain('#1C1C1E');
     });
   });

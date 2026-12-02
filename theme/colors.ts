@@ -104,14 +104,6 @@ export const GLASS = {
   elevation: 0,
 };
 
-// Dedicated native frosted glass for the Dynamic Island Morph Pill (Rule 12)
-// Diffuses underlying dashboard titles without fake dark scrim fills.
-export const MORPH_PILL_GLASS = {
-  ...GLASS,
-  blurIntensity: 85,
-  blurTint: 'systemMaterialDark' as const,
-};
-
 export const PREMIUM_BUTTON = {
   background: 'rgba(255, 255, 255, 0.12)',
   borderWidth: 1.0,

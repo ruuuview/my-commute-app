@@ -16,6 +16,11 @@ import {
   parseHHMM,
 } from '../utils/londonTime';
 
+// ── Hydration callback registry for cold-start syncs that need persisted state ──
+// Declared before store creation: MMKV hydration is synchronous, so
+// onRehydrateStorage can drain this array during the `persist` setup.
+const hydrationReadyCbs: (() => void)[] = [];
+
 // ── Watch-list sync (Push-to-Start) ─────────────────────────────────────
 // The backend watches exactly the lines the user cares about: selectedLines
 // ∪ (lines of every pinned station). Whenever that derived set can change
@@ -338,6 +343,7 @@ export interface UserPreferencesState {
   primerPillPresentationCount: number;
   primerPillLastDismissedAt: number | null;
   primerLastShown: { key: string; at: number } | null;
+  primerDismissalSessionCount: number | null;
   incrementPrimerPillPresentationCount: () => void;
   recordPrimerPillDismissal: () => void;
   recordPrimerShown: (key: string, at?: number) => void;
@@ -391,6 +397,7 @@ const initialState: Omit<UserPreferencesState, 'setHasHydrated' | 'setCalendarGr
   primerPillPresentationCount: 0,
   primerPillLastDismissedAt: null,
   primerLastShown: null,
+  primerDismissalSessionCount: null,
   recentSearches: [],
   intentPillDismissals: [],
   intentPillSuppressedUntil: null,
@@ -494,7 +501,29 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
         }));
       },
       completeOnboarding: () => set({ hasCompletedOnboarding: true, onboardingStep: 3 }),
-      resetOnboarding: () => set({ hasCompletedOnboarding: false, onboardingStep: 0, selectedLines: [], pinnedStations: [] }),
+      resetOnboarding: () => {
+        set({
+          hasCompletedOnboarding: false,
+          onboardingStep: 0,
+          selectedLines: [],
+          pinnedStations: [],
+          primerPillPresentationCount: 0,
+          primerPillLastDismissedAt: null,
+          primerLastShown: null,
+          primerDismissalSessionCount: null,
+        });
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy to avoid a store import cycle
+          const { usePillStore } = require('./pillStore');
+          usePillStore.getState().clearPill();
+          usePillStore.setState({ primerLastShown: null });
+          // eslint-disable-next-line @typescript-eslint/no-require-imports -- lazy to avoid a store import cycle
+          const { resetPrimerSession } = require('../hooks/usePrimerPill');
+          resetPrimerSession();
+        } catch {
+          // pillStore or usePrimerPill unavailable in isolated environments
+        }
+      },
       toggleLine: (id: string) => {
         set(state => {
           const lines = [...state.selectedLines];
@@ -620,6 +649,7 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
         set((state) => ({
           primerPillPresentationCount: (state.primerPillPresentationCount || 0) + 1,
           primerPillLastDismissedAt: Date.now(),
+          primerDismissalSessionCount: state.sessionCount ?? 0,
         })),
       recordPrimerShown: (key: string, at?: number) =>
         set({ primerLastShown: { key, at: at ?? Date.now() } }),
@@ -787,10 +817,16 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
         } finally {
           if (state) {
             state.setHasHydrated(true);
+            const cbs = hydrationReadyCbs.splice(0, hydrationReadyCbs.length);
+            cbs.forEach((cb) => cb());
             void syncToWidget(state.selectedLines);
           } else {
             setTimeout(() => {
               useUserPreferencesStore.setState({ _hasHydrated: true });
+              // Fresh installs have no persisted state, but callbacks queued
+              // before hydration must still drain exactly like the state branch.
+              const cbs = hydrationReadyCbs.splice(0, hydrationReadyCbs.length);
+              cbs.forEach((cb) => cb());
               const curr = useUserPreferencesStore.getState().selectedLines;
               if (curr) void syncToWidget(curr);
             }, 0);
@@ -800,6 +836,15 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
     }
   )
 );
+
+/** Run `cb` once the store has hydrated, or immediately if already hydrated. */
+export function onFinishHydration(cb: () => void): void {
+  if (useUserPreferencesStore.getState()._hasHydrated) {
+    cb();
+  } else {
+    hydrationReadyCbs.push(cb);
+  }
+}
 
 let prevSelectedLines: string[] = [];
 useUserPreferencesStore.subscribe((state) => {

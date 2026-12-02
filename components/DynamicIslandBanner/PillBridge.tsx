@@ -40,7 +40,12 @@ import { usePrimerPill } from '../../hooks/usePrimerPill';
 export const DEFAULT_PILL_DURATION_MS = 4000;
 export const MICRO_PILL_DURATION_MS = 1500;
 
-export function PillBridge(): React.JSX.Element | null {
+export interface PillBridgeProps {
+  /** True once root hydration, fonts, and initial navigator mount are ready. */
+  ready?: boolean;
+}
+
+export function PillBridge({ ready = true }: PillBridgeProps): React.JSX.Element | null {
   const { trigger, dismiss, reveal } = useDynamicNotifications();
   const active = usePillStore((s) => s.active);
   const onboardingDone = useUserPreferencesStore((s) => s.hasCompletedOnboarding);
@@ -192,11 +197,10 @@ export function PillBridge(): React.JSX.Element | null {
   }, [active, dismiss, screenReaderEnabled, suppressed, trigger]);
 
   // The in-app pill is an ambient companion for the main app — it must never
-  // fire during the focused onboarding flow, where it would drop over the
-  // setup screens (e.g. the permission primer landing on top of the "Your
-  // lines" header). The triggers mount only after onboarding completes, so
-  // their mount-time evaluation runs exactly once, on the dashboard.
-  return onboardingDone && !suppressed ? <PillTriggers /> : null;
+  // fire behind the splash screen (!ready) or during focused onboarding, where
+  // it would steal boot time or drop over setup screens. The triggers mount
+  // only once the Dashboard is visible, so the 6s grace starts cleanly then.
+  return ready && onboardingDone && !suppressed ? <PillTriggers /> : null;
 }
 
 /**

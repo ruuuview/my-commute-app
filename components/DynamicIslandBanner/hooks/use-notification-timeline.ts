@@ -65,7 +65,54 @@ const useNotificationTimeline = ({
   const exitRef = useRef<() => void>(() => {});
   const dismissHandler = useRef(onDismiss);
 
+  // Cold-mount warm-up. On the very first overlay mount the Skia/Metal layers
+  // (<Overlay/>, <Gooey/>, <GlassView/>, the liquid rim) are created from a
+  // null tree. Starting ENTER_DROP_DELAY in that same commit means the droplet
+  // springs before its chassis exists, so the drop visually teleports in.
+  // Two animation frames let those layers commit at drop=0 first; every
+  // subsequent trigger starts immediately.
+  const coldOverlayWarmedRef = useRef(false);
+  const coldFirstFrameRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
+  const coldSecondFrameRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
+  const coldSessionPendingRef = useRef(false);
+
   dismissHandler.current = onDismiss;
+
+  const cancelColdDefer = useCallback(() => {
+    if (coldFirstFrameRef.current !== null) {
+      cancelAnimationFrame(coldFirstFrameRef.current);
+      coldFirstFrameRef.current = null;
+    }
+    if (coldSecondFrameRef.current !== null) {
+      cancelAnimationFrame(coldSecondFrameRef.current);
+      coldSecondFrameRef.current = null;
+    }
+    coldSessionPendingRef.current = false;
+  }, []);
+
+  const startSession = useCallback(() => {
+    cancelColdDefer();
+
+    // Reduce Motion uses plain timings and needs no metal warm-up.
+    if (reduceMotion || coldOverlayWarmedRef.current) {
+      coldOverlayWarmedRef.current = true;
+      setSession((value) => value + 1);
+      return;
+    }
+
+    coldSessionPendingRef.current = true;
+    coldFirstFrameRef.current = requestAnimationFrame(() => {
+      coldFirstFrameRef.current = null;
+      if (!coldSessionPendingRef.current) return;
+      coldSecondFrameRef.current = requestAnimationFrame(() => {
+        coldSecondFrameRef.current = null;
+        if (!coldSessionPendingRef.current) return;
+        coldSessionPendingRef.current = false;
+        coldOverlayWarmedRef.current = true;
+        setSession((value) => value + 1);
+      });
+    });
+  }, [cancelColdDefer, reduceMotion]);
 
   const clearTimer = useCallback(() => {
     if (timer.current) {
@@ -95,7 +142,7 @@ const useNotificationTimeline = ({
       exiting.current = false;
       setNotification(next);
       setIsVisible(true);
-      setSession((value) => value + 1);
+      startSession();
 
       cancelAnimation(drop);
       cancelAnimation(expand);
@@ -121,7 +168,7 @@ const useNotificationTimeline = ({
         );
       }
     },
-    [clearTimer, dragY, drop, duration, expand, reveal, tint],
+    [clearTimer, dragY, drop, duration, expand, reveal, startSession, tint],
   );
 
   useEffect(() => {
@@ -182,6 +229,9 @@ const useNotificationTimeline = ({
   }, [clearTimer, enter]);
 
   const exit = useCallback(() => {
+    // A pending cold-mount session must never start the spring after a dismiss.
+    cancelColdDefer();
+
     if (!current.current || exiting.current) {
       return;
     }
@@ -232,7 +282,7 @@ const useNotificationTimeline = ({
     timer.current = setTimeout(() => {
       settle();
     }, EXIT_DURATION_MS + EXIT_DROP_DELAY + 80);
-  }, [clearTimer, dragY, drop, expand, reduceMotion, reveal, settle, tint]);
+  }, [cancelColdDefer, clearTimer, dragY, drop, expand, reduceMotion, reveal, settle, tint]);
 
   exitRef.current = exit;
 
@@ -293,6 +343,11 @@ const useNotificationTimeline = ({
     queued.current = null;
     exit();
   }, [exit]);
+
+  // Unmount-only teardown: a pending cold-mount frame must never fire after
+  // the hook goes away. Kept separate from the animation-reset effect below so
+  // a re-render (or a new shared-value identity) cannot cancel a live warm-up.
+  useEffect(() => cancelColdDefer, [cancelColdDefer]);
 
   useEffect(() => {
     return () => {

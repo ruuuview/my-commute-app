@@ -51,8 +51,8 @@ const SPECULAR_RIM_FADE_IN_MS = 120;
 // Shared glass, ink, and body transition ramp thresholds
 const GLASS_IN_START = 0.4;    // surface appears under the droplet…
 const GLASS_IN_END = 0.6;      // …fully in by 60% width (goo hands off)
-const INK_CLEAR_START = 0.35;  // black starts clearing…
-const INK_CLEAR_END = 0.95;    // …clear by 95% width
+const INK_CLEAR_START = 0.4;   // island ink starts clearing with goo…
+const INK_CLEAR_END = 0.6;     // …100% clear by 60% width (pure ManageStations glass)
 const BODY_START = 0.65;       // text and rim fade in gradually as card opens
 
 export {

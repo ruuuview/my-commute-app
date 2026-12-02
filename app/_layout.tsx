@@ -46,7 +46,7 @@ import { PillBridge } from '../components/DynamicIslandBanner/PillBridge';
 import { HomeWorkSheetHost } from '../components/HomeWorkSheetHost';
 import { DynamicNotifications } from '../components/DynamicIslandBanner/components';
 import { getOnboardingRedirectPath } from '../utils/onboardingRouting';
-import { dismissActivePillIfMatching, usePillStore } from '../store/pillStore';
+import { dismissActivePillIfMatching } from '../store/pillStore';
 import { prefetchLineStatuses } from '../services/prefetchService';
 import { prefetchClaims } from '../services/claimsCache';
 import FlashMessage from 'react-native-flash-message';
@@ -634,7 +634,7 @@ export default function RootLayout() {
           duration={null}
           onDismiss={(dismissed) => dismissActivePillIfMatching(dismissed?.id)}
         >
-          <PillBridge />
+          <PillBridge ready={isReady} />
           <HomeWorkSheetHost />
           {isReady ? (
             <Stack

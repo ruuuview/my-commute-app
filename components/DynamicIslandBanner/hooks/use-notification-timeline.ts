@@ -261,6 +261,11 @@ const useNotificationTimeline = ({
       }
 
       if (current.current) {
+        if (current.current.id && next.id === current.current.id && !exiting.current) {
+          current.current = next;
+          setNotification(next);
+          return;
+        }
         const currentPriority = current.current.priority ?? 0;
         const nextPriority = next.priority ?? 0;
         const queuedPriority = queued.current?.priority ?? -1;

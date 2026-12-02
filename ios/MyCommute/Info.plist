@@ -69,9 +69,9 @@
     <key>NSFaceIDUsageDescription</key>
     <string>Allow $(PRODUCT_NAME) to access your Face ID biometric data.</string>
     <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-    <string>Allow My Commute to use your location in the background to detect station arrival and automate delay repay.</string>
+    <string>Allow My Commute to use your location only at stations so live departures appear on your Lock Screen automatically.</string>
     <key>NSLocationAlwaysUsageDescription</key>
-    <string>Allow My Commute to use your location in the background to detect station arrival and automate delay repay.</string>
+    <string>Allow My Commute to use your location only at stations so live departures appear on your Lock Screen automatically.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>Allow My Commute to use your location to show nearby stations and departures.</string>
     <key>NSRemindersFullAccessUsageDescription</key>

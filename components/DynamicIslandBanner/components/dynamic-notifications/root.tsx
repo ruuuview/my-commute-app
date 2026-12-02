@@ -24,7 +24,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Overlay } from "./overlay";
 
 const TIER_HEIGHT = { compact: 70, standard: 84, expanded: 96 } as const;
-const tierRadius = (h: number): number => 26 + ((h - 70) / 26) * 4;
+const tierRadius = (h: number): number => Math.min(30, 26 + ((h - 70) / 26) * 4);
 
 const Root: React.FC<IDynamicNotifications> &
   React.FunctionComponent<IDynamicNotifications> = memo<IDynamicNotifications>(
@@ -58,10 +58,15 @@ const Root: React.FC<IDynamicNotifications> &
     const timeline = useNotificationTimeline({ onDismiss, duration, reduceMotion });
 
     const activeTier = timeline.notification?.tier;
-    const effectiveCardHeight = activeTier
-      ? TIER_HEIGHT[activeTier]
-      : (cardHeight ?? CARD_HEIGHT);
-    const effectiveCardRadius = cardRadius ?? (activeTier ? tierRadius(effectiveCardHeight) : CARD_RADIUS);
+    const activeCardHeight = timeline.notification?.cardHeight;
+    const effectiveCardHeight =
+      activeCardHeight ??
+      (activeTier ? TIER_HEIGHT[activeTier] : (cardHeight ?? CARD_HEIGHT));
+    const effectiveCardRadius =
+      cardRadius ??
+      (activeCardHeight !== undefined || activeTier
+        ? tierRadius(effectiveCardHeight)
+        : CARD_RADIUS);
 
     const layout = useMemo(
       () =>
@@ -173,5 +178,5 @@ const styles = StyleSheet.create({
   },
 });
 
-export { Root };
+export { Root, TIER_HEIGHT, tierRadius };
 

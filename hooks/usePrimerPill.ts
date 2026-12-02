@@ -29,9 +29,12 @@ import { showMorphPill, usePillStore } from '../store/pillStore';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { useLineDataStore } from '../store/lineDataStore';
 import { getSeverityLabel } from '../utils/getSeverityColor';
+import { track } from '../services/analyticsService';
 import {
   getPermissionEntry,
   getPrimerRequest,
+  isPrimerSettingsOnly,
+  refreshPermissionStateFromOs,
   requestPermission,
   subscribePrimer,
   usePermissionOrchestrator,
@@ -53,20 +56,6 @@ const PILL_TRIGGER = 'primer_pill';
 
 /** Minimum gap between the two primers when both permissions are missing. */
 export const ROTATION_COOLDOWN_MS = 60 * 60 * 1000;
-
-/** Payoff-carrying copy, zero jargon, zero emoji — one entry per primer. */
-const PRIMER_COPY: Record<PrimerKey, { title: string; message: string; actionLabel: string }> = {
-  notifications: {
-    title: 'Disruption alerts',
-    message: 'Get notified before delays hit your commute',
-    actionLabel: 'Enable',
-  },
-  locationAlways: {
-    title: 'Live commute tracking',
-    message: 'Auto-track your train on Lock Screen at the station',
-    actionLabel: 'Enable',
-  },
-};
 
 /**
  * Wanted permissions that are definitively not granted.
@@ -277,12 +266,23 @@ export function canShowPrimerNow(nowMs: number = Date.now()): boolean {
 
 export function evaluate(): void {
   const pillStore = usePillStore.getState();
+
+  // Never overwrite or auto-clear Settings QA test pills
+  if (pillStore.active?.id?.startsWith('test-')) {
+    return;
+  }
+
   const missing = missingKeys();
 
   // Retire a primer pill if its underlying permission was granted
   if (pillStore.active?.kind === 'primer') {
-    const activeKey = pillStore.active.id === 'primer-locationAlways' ? 'locationAlways' : 'notifications';
-    if (!missing.includes(activeKey as PrimerKey)) {
+    const activeKey: PrimerKey | null =
+      pillStore.active.id === 'primer-locationAlways'
+        ? 'locationAlways'
+        : pillStore.active.id === 'primer-notifications'
+          ? 'notifications'
+          : null;
+    if (activeKey && !missing.includes(activeKey)) {
       pillStore.clearPill();
     }
   }
@@ -300,49 +300,53 @@ export function evaluate(): void {
   if (key) {
     const pillId = `primer-${key}`;
     const reason = key === 'locationAlways' ? 'location' : 'notifications';
+    const settingsOnly = isPrimerSettingsOnly(key);
+    const osState = getPermissionEntry(key).decision;
+    const hadActiveId = usePillStore.getState().active?.id;
+
     const handleTap = () => {
       useUserPreferencesStore.getState().incrementPrimerPillPresentationCount();
+      track('primer_pill_tapped', { key, osState });
+      if (settingsOnly) {
+        track('primer_pill_settings_opened', { key, osState });
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
       if (getPrimerRequest() !== null) return;
-      void requestPermission(key, PILL_TRIGGER, { primer: false }).then((decision) => {
-        if (decision === 'deferred' || decision === 'denied') {
-          void Linking.openSettings();
-        }
-      });
+      void requestPermission(key, PILL_TRIGGER, { primer: false });
     };
+
     showMorphPill(reason, {
+      isDenied: settingsOnly,
       onAction: handleTap,
       onPress: handleTap,
       onDismiss: () => {
+        track('primer_pill_dismissed', { key, osState });
         // Foreground-only accounting: only record dismissal while app is active
         if (AppState.currentState === 'active') {
           useUserPreferencesStore.getState().recordPrimerPillDismissal();
         }
       },
     });
+
     // Record only if the request actually landed
     if (usePillStore.getState().active?.id === pillId) {
+      if (hadActiveId !== pillId) {
+        track('primer_pill_shown', { key, osState });
+      }
       pillStore.recordPrimerShown(key);
     }
   }
 }
 
 /** Initial grace period on app launch before evaluating ambient primer pills. */
-export const APP_LAUNCH_GRACE_DELAY_MS = 20_000;
+export const APP_LAUNCH_GRACE_DELAY_MS = 4_000;
 
-/**
- * Module-level boot timestamp. Set once when PillTriggers mounts (after
- * onboarding completes). The 20s grace period is enforced inside evaluate()
- * so that store subscriptions (lineDataStore, permissionOrchestrator) that
- * fire during early boot cannot bypass the timer.
- */
-let bootTimestampMs = 0;
-
-/** True once the 20s grace timer has explicitly fired. */
+/** True once the 4s grace timer has explicitly fired. */
 let graceElapsed = false;
 
 /** Reset boot state — exported for tests. */
 export function _resetBootGrace(): void {
-  bootTimestampMs = 0;
   graceElapsed = false;
 }
 
@@ -353,14 +357,17 @@ export function _setGraceElapsedForTests(value: boolean): void {
 
 export function usePrimerPill(): void {
   useEffect(() => {
-    // Record mount time and reset grace flag for this cold start
-    bootTimestampMs = Date.now();
+    let mounted = true;
     graceElapsed = false;
 
     // This cold start is an app-open boundary for the first-dismissal cooldown.
     // Latched once per process: PillTriggers remounts on every modal/drag
     // suppression toggle, and a remount is not a new app open.
     noteLaunchForeground();
+
+    // Sync OS permission state (preserves 'undetermined' / persistent osBlocked)
+    // before the initial pill drop.
+    const refreshPromise = Promise.resolve(refreshPermissionStateFromOs?.()).catch(() => {});
 
     // A real return from background is an app open: the first primer re-arms
     // even if the 1-hour window has not elapsed yet.
@@ -369,26 +376,31 @@ export function usePrimerPill(): void {
       noteAppStateChange,
     );
 
-    // Let the app open and settle cleanly — 20 seconds dashboard presence
+    // Let the app open and settle cleanly — 4 seconds dashboard presence
     const timer = setTimeout(() => {
       graceElapsed = true;
-      evaluate();
+      void refreshPromise.then(() => {
+        if (mounted) {
+          evaluate();
+        }
+      });
     }, APP_LAUNCH_GRACE_DELAY_MS);
 
     const unsubscribeStatus = usePermissionOrchestrator.subscribe(() => {
-      if (!graceElapsed) return; // Enforce 20s grace
+      if (!graceElapsed) return; // Enforce 4s grace
       evaluate();
     });
     const unsubscribePrimer = subscribePrimer(() => {
-      if (!graceElapsed) return; // Enforce 20s grace
+      if (!graceElapsed) return; // Enforce 4s grace
       evaluate();
     });
     const unsubscribeLines = useLineDataStore.subscribe(() => {
-      if (!graceElapsed) return; // Enforce 20s grace
+      if (!graceElapsed) return; // Enforce 4s grace
       evaluate();
     });
 
     return () => {
+      mounted = false;
       clearTimeout(timer);
       graceElapsed = false;
       appStateSubscription.remove();

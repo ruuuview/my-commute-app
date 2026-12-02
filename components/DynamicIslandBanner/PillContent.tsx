@@ -4,6 +4,7 @@ import { SymbolView } from 'expo-symbols';
 import type { SymbolViewProps } from 'expo-symbols';
 import type { NotificationTier } from './interfaces/dynamic-notification.interface';
 import { LINE_IDENTITY_COLORS } from '../../constants/lineColors';
+import { PRIMER_PILL_COPY } from '../../store/pillStore';
 
 export interface PillContentProps {
   title: string;
@@ -46,9 +47,15 @@ export function PillContent({
   // deterministic path; the title fallback below only fires if it is absent.
   const resolvedPrimerKey: 'locationAlways' | 'notifications' =
     primerKey ??
-    (title === 'Live commute tracking' ? 'locationAlways' : 'notifications');
+    (title === PRIMER_PILL_COPY.locationAlways.title || title === 'Live commute tracking'
+      ? 'locationAlways'
+      : 'notifications');
   const primerSymbol: SymbolViewProps['name'] =
     resolvedPrimerKey === 'locationAlways' ? 'location.fill' : 'bell.badge.fill';
+  const rawCtaLabel = (
+    actionLabel ?? PRIMER_PILL_COPY[resolvedPrimerKey].actionLabel
+  ).replace(/\s*→\s*$/, '');
+  const primerCtaText = `${rawCtaLabel} →`;
 
   useEffect(() => {
     const fullAnnounce = actionLabel
@@ -97,46 +104,56 @@ export function PillContent({
     >
       {isPrimer ? (
         <>
-          {/* Primer bilateral layout: icon + title + action chip / subtitle.
-              The chip is a visual affordance — the tap is handled at pill level
-              by the shell (PillBridge trigger onPress → onAction ?? onPress),
-              so the whole pill surface is the 44pt touch target. */}
-          <View style={styles.primerTopRow}>
-            <View style={styles.primerIconSlot}>
+          {/* Primer 2-row symmetrical layout:
+              Row 1: 36x36 sky-blue squircle + aligned title/subtitle column.
+              Row 2: Full-width 36pt capsule CTA + centered 32x3 swipe grabber.
+              Whole pill surface remains the >44pt touch target via GestureDetector. */}
+          <View style={styles.primerRow1}>
+            <View testID="primer-squircle" style={styles.primerSquircle}>
               <SymbolView
                 name={primerSymbol}
-                size={19}
+                size={18}
                 tintColor="#38BDF8"
                 weight="semibold"
                 fallback={null}
               />
-              <View style={styles.primerDot} />
             </View>
-            <Text
-              style={styles.primerTitle}
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.3}
-            >
-              {title}
-            </Text>
-            <View style={styles.primerChip}>
+            <View style={styles.primerTextCol}>
               <Text
-                style={styles.primerChipText}
+                style={styles.primerTitle}
                 numberOfLines={1}
-                maxFontSizeMultiplier={1.3}
+                adjustsFontSizeToFit
+                minimumFontScale={0.85}
+                maxFontSizeMultiplier={1.2}
               >
-                {actionLabel ?? 'Enable'} →
+                {title}
+              </Text>
+              <Text
+                style={styles.primerSubtitle}
+                numberOfLines={2}
+                ellipsizeMode="tail"
+                maxFontSizeMultiplier={1.15}
+              >
+                {message}
               </Text>
             </View>
           </View>
-          <Text
-            style={styles.primerSubtitle}
-            numberOfLines={2}
-            ellipsizeMode="tail"
-            maxFontSizeMultiplier={1.3}
-          >
-            {message}
-          </Text>
+          <View style={styles.primerFooter}>
+            <View style={styles.primerCta}>
+              <Text
+                style={styles.primerCtaText}
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.2}
+              >
+                {primerCtaText}
+              </Text>
+            </View>
+            <View
+              testID="primer-grabber"
+              pointerEvents="none"
+              style={styles.primerGrabber}
+            />
+          </View>
         </>
       ) : (
         <>
@@ -266,72 +283,71 @@ const styles = StyleSheet.create({
   // the LiquidGlassRim. Applied after the tier styles so it wins. The glass
   // itself stays untouched — transparent, no fills, no scrims.
   primerPill: {
-    paddingHorizontal: 18,
-    paddingVertical: 10,
-    gap: 4,
-    // Fill the fixed-height glass card so justifyContent: 'center' (from
-    // styles.pill) actually centers the content instead of hugging the top.
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
     height: '100%',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
   },
-  primerTopRow: {
+  primerRow1: {
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
+    gap: 12,
   },
-  primerIconSlot: {
-    width: 24,
-    height: 24,
+  primerSquircle: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(56, 189, 248, 0.35)',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 8,
+    flexShrink: 0,
   },
-  primerDot: {
-    position: 'absolute',
-    top: 1,
-    right: 1,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#38BDF8',
-    shadowColor: '#38BDF8',
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.9,
-    shadowRadius: 6,
+  primerTextCol: {
+    flex: 1,
+    gap: 2,
   },
   primerTitle: {
-    flex: 1,
     fontFamily: 'SpaceGrotesk_700Bold',
     fontSize: 13.5,
     color: '#FFFFFF',
     letterSpacing: -0.2,
-    marginRight: 10,
   },
-  primerChip: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
-    backgroundColor: 'rgba(56, 189, 248, 0.12)',
-  },
-  primerChipText: {
-    fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 11.5,
-    color: '#38BDF8',
-    letterSpacing: -0.1,
-  },
-  // Indented to align with the title's text start (icon slot 24 + gap 8),
-  // not the icon itself.
   primerSubtitle: {
     fontFamily: 'SpaceGrotesk_500Medium',
-    fontSize: 11.5,
-    color: 'rgba(255, 255, 255, 0.82)',
-    lineHeight: 15,
-    marginLeft: 32,
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.78)',
+    lineHeight: 16,
+  },
+  primerFooter: {
+    width: '100%',
+    gap: 8,
+  },
+  primerCta: {
+    width: '100%',
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#38BDF8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+  },
+  primerCtaText: {
+    fontFamily: 'SpaceGrotesk_700Bold',
+    fontSize: 13.5,
+    color: '#051320',
+    letterSpacing: -0.1,
+  },
+  primerGrabber: {
+    alignSelf: 'center',
+    width: 32,
+    height: 3,
+    borderRadius: 1.5,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
   pillCompact: {
     paddingVertical: 12,

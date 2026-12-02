@@ -135,6 +135,8 @@ export function PillBridge(): React.JSX.Element | null {
       accent: active.accent,
       beamAccent: active.beamAccent,
       tier: active.tier,
+      cardHeight: active.cardHeight,
+      actionLabel: active.actionLabel,
       duration: durationMs,
       onPress: () => {
         const before = usePillStore.getState().active;

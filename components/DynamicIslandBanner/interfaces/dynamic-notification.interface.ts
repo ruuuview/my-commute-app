@@ -14,6 +14,8 @@ interface IDynamicNotification {
   beamAccent?: string;
   duration?: number | null;
   tier?: NotificationTier;
+  cardHeight?: number;
+  actionLabel?: string;
   priority?: number;      // severe 3, minor 2, boarding 2, recovery 1, primer 1
   expiresAt?: number;     // epoch ms; drop on dequeue
   onPress?: () => void;

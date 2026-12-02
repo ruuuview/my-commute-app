@@ -31,8 +31,12 @@ import * as ExpoLocation from 'expo-location';
 import * as Calendar from 'expo-calendar';
 import { useShallow } from 'zustand/react/shallow';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
-import { usePillStore } from '../store/pillStore';
-import { requestPermission, usePermissionOrchestrator } from '../store/permissionOrchestrator';
+import { PRIMER_PILL_COPY, PRIMER_PILL_HEIGHT, usePillStore } from '../store/pillStore';
+import {
+  isPrimerSettingsOnly,
+  requestPermission,
+  usePermissionOrchestrator,
+} from '../store/permissionOrchestrator';
 import { syncGeofencesAsync } from '../services/backgroundTask';
 import { syncPushTokenWithBackend, syncAlertDeliveryMode } from '../services/notificationRegistrationService';
 import { scheduleCalendarCommuteAlerts, cancelCalendarCommuteAlerts } from '../services/calendarScheduler';
@@ -168,22 +172,25 @@ export default function SettingsScreen() {
     if (hapticsEnabled) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
+    const settingsOnly = isPrimerSettingsOnly('notifications');
+    const copy = PRIMER_PILL_COPY.notifications;
     const triggerPermission = () => {
-      void requestPermission('notifications', 'settings_test_primer').then((decision) => {
-        if (decision === 'deferred' || decision === 'denied') {
-          void Linking.openSettings();
-        }
-      });
+      if (settingsOnly) {
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
+      void requestPermission('notifications', 'settings_test_primer', { primer: false });
     };
     usePillStore.getState().requestPill({
       id: `test-primer-notifications-${Date.now()}`,
       kind: 'primer',
       tier: 'standard',
+      cardHeight: PRIMER_PILL_HEIGHT.notifications,
       shortLine: 'ALERTS',
-      title: 'Disruption alerts',
-      message: 'Get notified before delays hit your commute',
-      actionLabel: 'Enable',
-      accent: '#0A84FF',
+      title: copy.title,
+      message: copy.message,
+      actionLabel: settingsOnly ? copy.deniedActionLabel : copy.actionLabel,
+      accent: '#38BDF8',
       durationMs: null,
       onAction: triggerPermission,
       onPress: triggerPermission,
@@ -194,22 +201,25 @@ export default function SettingsScreen() {
     if (hapticsEnabled) {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     }
+    const settingsOnly = isPrimerSettingsOnly('locationAlways');
+    const copy = PRIMER_PILL_COPY.locationAlways;
     const triggerPermission = () => {
-      void requestPermission('locationAlways', 'settings_test_primer').then((decision) => {
-        if (decision === 'deferred' || decision === 'denied') {
-          void Linking.openSettings();
-        }
-      });
+      if (settingsOnly) {
+        void Linking.openSettings().catch(() => {});
+        return;
+      }
+      void requestPermission('locationAlways', 'settings_test_primer', { primer: false });
     };
     usePillStore.getState().requestPill({
       id: `test-primer-locationAlways-${Date.now()}`,
       kind: 'primer',
       tier: 'standard',
+      cardHeight: PRIMER_PILL_HEIGHT.locationAlways,
       shortLine: 'ALERTS',
-      title: 'Live commute tracking',
-      message: 'Auto-track your train on Lock Screen at the station',
-      actionLabel: 'Enable',
-      accent: '#0A84FF',
+      title: copy.title,
+      message: copy.message,
+      actionLabel: settingsOnly ? copy.deniedActionLabel : copy.actionLabel,
+      accent: '#38BDF8',
       durationMs: null,
       onAction: triggerPermission,
       onPress: triggerPermission,
@@ -260,18 +270,26 @@ export default function SettingsScreen() {
       setOsNotifCanAskAgain(notif.canAskAgain);
       setOsNotifStatus(notif.status);
       if (isGranted) {
-        usePermissionOrchestrator.getState().recordDecision('notifications', 'granted');
+        usePermissionOrchestrator.getState().recordDecision('notifications', 'granted', { osBlocked: false });
         const lines = useUserPreferencesStore.getState().selectedLines || [];
         void syncPushTokenWithBackend(lines);
+      } else if (notif.status === 'denied' || notif.canAskAgain === false) {
+        usePermissionOrchestrator.getState().recordDecision('notifications', 'denied', {
+          osBlocked: notif.canAskAgain === false,
+        });
       }
 
       const locBg = await ExpoLocation.getBackgroundPermissionsAsync();
       const isLocGranted = Boolean(locBg.granted || locBg.status === 'granted');
       setOsLocationAlwaysGranted(isLocGranted);
       if (isLocGranted) {
-        usePermissionOrchestrator.getState().recordDecision('locationAlways', 'granted');
+        usePermissionOrchestrator.getState().recordDecision('locationAlways', 'granted', { osBlocked: false });
       } else {
-        usePermissionOrchestrator.getState().recordDecision('locationAlways', 'denied');
+        if (locBg.status === 'denied' || locBg.canAskAgain === false) {
+          usePermissionOrchestrator.getState().recordDecision('locationAlways', 'denied', { osBlocked: true });
+        } else if (usePermissionOrchestrator.getState().permissions.locationAlways?.decision === 'granted') {
+          usePermissionOrchestrator.getState().recordDecision('locationAlways', 'not_asked', { osBlocked: false });
+        }
         setLocationGranted(false);
       }
 
@@ -311,11 +329,11 @@ export default function SettingsScreen() {
       setOsNotifStatus(res.status);
       setOsNotifCanAskAgain(res.canAskAgain);
       if (granted) {
-        usePermissionOrchestrator.getState().recordDecision('notifications', 'granted');
+        usePermissionOrchestrator.getState().recordDecision('notifications', 'granted', { osBlocked: false });
         const lines = useUserPreferencesStore.getState().selectedLines || [];
         void syncPushTokenWithBackend(lines);
-      } else if (res.status === Notifications.PermissionStatus.DENIED && !res.canAskAgain) {
-        usePermissionOrchestrator.getState().recordDecision('notifications', 'denied');
+      } else if (res.status === Notifications.PermissionStatus.DENIED && res.canAskAgain === false) {
+        usePermissionOrchestrator.getState().recordDecision('notifications', 'denied', { osBlocked: true });
       }
     } catch (err) {
       console.warn('[Settings] Failed to request notification permissions:', err);
@@ -1167,13 +1185,13 @@ export default function SettingsScreen() {
 
                   <View style={styles.divider} />
 
-                  {/* Test Disruption Alerts Primer Pill (84pt) */}
+                  {/* Test Notifications Primer Pill (126pt) */}
                   <Pressable
                     style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
                     onPress={handleTriggerTestDisruptionPrimer}
                     accessibilityRole="button"
-                    accessibilityLabel="Test Disruption Alerts Primer (84pt)"
-                    accessibilityHint="Triggers an 84pt permission primer pill for disruption alerts"
+                    accessibilityLabel="Test Notifications Primer (126pt)"
+                    accessibilityHint="Triggers a 126pt permission primer pill for live delay notifications"
                   >
                     <View style={styles.rowInfo}>
                       <View style={styles.labelRow}>
@@ -1183,11 +1201,11 @@ export default function SettingsScreen() {
                           borderColor="rgba(10, 132, 255, 0.35)"
                         />
                         <Text style={[styles.rowLabel, { color: '#0A84FF' }]}>
-                          Test Disruption Alerts Primer (84pt)
+                          Test Notifications Primer (126pt)
                         </Text>
                       </View>
                       <Text style={styles.rowSubtitle}>
-                        Permission primer · Notifications · Auto-dismisses in 5s
+                        Permission primer · Notifications · Swipe up to dismiss
                       </Text>
                     </View>
                     <CaretRight size={18} color="rgba(255,255,255,0.35)" />
@@ -1195,13 +1213,13 @@ export default function SettingsScreen() {
 
                   <View style={styles.divider} />
 
-                  {/* Test Live Tracking Primer Pill (84pt) */}
+                  {/* Test Live Tracking Primer Pill (112pt) */}
                   <Pressable
                     style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
                     onPress={handleTriggerTestTrackingPrimer}
                     accessibilityRole="button"
-                    accessibilityLabel="Test Live Tracking Primer (84pt)"
-                    accessibilityHint="Triggers an 84pt permission primer pill for live commute tracking"
+                    accessibilityLabel="Test Live Tracking Primer (112pt)"
+                    accessibilityHint="Triggers a 112pt permission primer pill for live station tracking"
                   >
                     <View style={styles.rowInfo}>
                       <View style={styles.labelRow}>
@@ -1211,11 +1229,11 @@ export default function SettingsScreen() {
                           borderColor="rgba(10, 132, 255, 0.35)"
                         />
                         <Text style={[styles.rowLabel, { color: '#0A84FF' }]}>
-                          Test Live Tracking Primer (84pt)
+                          Test Live Tracking Primer (112pt)
                         </Text>
                       </View>
                       <Text style={styles.rowSubtitle}>
-                        Permission primer · Always Location · Auto-dismisses in 5s
+                        Permission primer · Always Location · Swipe up to dismiss
                       </Text>
                     </View>
                     <CaretRight size={18} color="rgba(255,255,255,0.35)" />

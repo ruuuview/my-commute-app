@@ -41,7 +41,8 @@ export interface PillRequest {
   stationCode?: string; // e.g. 'OXC', 'VIC', 'KXX' for boarding badges
   shortLine?: string; // e.g. 'VIC', 'NOR', 'JUB'
   tier?: NotificationTier; // 'compact' (70) | 'standard' (84) | 'expanded' (96)
-  actionLabel?: string; // e.g. 'Tap to Reroute' | 'Turn On'
+  cardHeight?: number; // explicit height override (e.g. 112/126 for 2-row permission primers)
+  actionLabel?: string; // e.g. 'Tap to Reroute' | 'Allow Location'
   onAction?: () => void; // Explicit action callback
   beamAccent?: string;
   onPress?: () => void;
@@ -59,6 +60,26 @@ export const PRIORITY: Record<PillKind, number> = {
 };
 
 export type MorphPillReason = 'location' | 'notifications';
+
+export const PRIMER_PILL_HEIGHT = {
+  locationAlways: 112,
+  notifications: 126,
+} as const;
+
+export const PRIMER_PILL_COPY = {
+  locationAlways: {
+    title: 'Let me watch your station for you.',
+    message: 'Live trains hit Lock Screen as you walk in.',
+    actionLabel: 'Allow Location',
+    deniedActionLabel: 'Open Settings',
+  },
+  notifications: {
+    title: 'Tube delayed? Stay in bed longer.',
+    message: 'Live delay notifications for your lines before you get dressed.',
+    actionLabel: 'Allow Notifications',
+    deniedActionLabel: 'Open Settings',
+  },
+} as const;
 
 interface PillState {
   active: PillRequest | null;
@@ -92,7 +113,17 @@ export const usePillStore = create<PillState>()((set, get) => ({
   requestPill: (req) => {
     if (usePillSuppressionStore.getState().isSuppressed) return;
     const { active } = get();
-    if (active && req.id === active.id) return; // already showing this event
+    if (active && req.id === active.id) {
+      const changed =
+        req.title !== active.title ||
+        req.message !== active.message ||
+        req.actionLabel !== active.actionLabel ||
+        req.cardHeight !== active.cardHeight;
+      if (changed) {
+        set({ active: req });
+      }
+      return;
+    }
     if (!active || PRIORITY[req.kind] >= PRIORITY[active.kind]) {
       set({ active: req }); // preemption: equal or higher priority wins
     }
@@ -127,24 +158,29 @@ export function dismissActivePillIfMatching(dismissedId?: string): void {
  */
 export function showMorphPill(
   reason: MorphPillReason,
-  callbacks?: { onAction?: () => void; onPress?: () => void; onDismiss?: () => void }
+  opts?: {
+    isDenied?: boolean;
+    onAction?: () => void;
+    onPress?: () => void;
+    onDismiss?: () => void;
+  }
 ): void {
-  const isLocation = reason === 'location';
-  const id = `primer-${isLocation ? 'locationAlways' : 'notifications'}`;
+  const key = reason === 'location' ? 'locationAlways' : 'notifications';
+  const copy = PRIMER_PILL_COPY[key];
+  const id = `primer-${key}`;
   usePillStore.getState().requestPill({
     kind: 'primer',
     id,
-    title: isLocation ? 'Live commute tracking' : 'Disruption alerts',
-    message: isLocation
-      ? 'Auto-track your train on Lock Screen at the station'
-      : 'Get notified before delays hit your commute',
-    accent: '#0A84FF',
+    title: copy.title,
+    message: copy.message,
+    accent: '#38BDF8',
     tier: 'standard',
+    cardHeight: PRIMER_PILL_HEIGHT[key],
     shortLine: 'ALERTS',
-    actionLabel: 'Enable',
+    actionLabel: opts?.isDenied ? copy.deniedActionLabel : copy.actionLabel,
     durationMs: null,
-    onAction: callbacks?.onAction,
-    onPress: callbacks?.onPress,
-    onDismiss: callbacks?.onDismiss,
+    onAction: opts?.onAction,
+    onPress: opts?.onPress,
+    onDismiss: opts?.onDismiss,
   });
 }

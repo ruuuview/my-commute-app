@@ -5,7 +5,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 
-import { GLASS } from '../../../../theme/colors';
+import { MORPH_PILL_GLASS } from '../../../../theme/colors';
+import { useReduceTransparency } from '../../../../hooks/useReduceTransparency';
 import { NotificationBody } from '../ui/notification-body';
 import { useDismissGesture } from '../../hooks/use-dismiss-gesture';
 import { useDynamicNotifications } from '../../hooks/use-dynamic-notifications';
@@ -35,6 +36,8 @@ const Content: React.FC<INotificationContent> &
       interactive,
     } = useDynamicNotifications();
 
+    const reduceTransparency = useReduceTransparency();
+
     const s = useNotificationContentStyle({
       geometry,
       reveal,
@@ -57,7 +60,11 @@ const Content: React.FC<INotificationContent> &
 
     const accessibilityLabel = `${notification.title}${
       notification.message ? `. ${notification.message}` : ''
-    }`;
+    }${notification.actionLabel ? `. ${notification.actionLabel}` : ''}`;
+    const accessibilityHint =
+      notification.onPress || notification.actionLabel
+        ? 'Double-tap to activate, or swipe up to dismiss'
+        : 'Swipe up to dismiss';
 
     return (
       <GestureDetector gesture={gesture}>
@@ -65,6 +72,7 @@ const Content: React.FC<INotificationContent> &
           accessible
           accessibilityRole="alert"
           accessibilityLabel={accessibilityLabel}
+          accessibilityHint={accessibilityHint}
           pointerEvents={interactive && isVisible ? 'auto' : 'none'}
           accessibilityActions={[{ name: 'escape', label: 'Dismiss notification' }]}
           onAccessibilityAction={(event) => {
@@ -89,25 +97,30 @@ const Content: React.FC<INotificationContent> &
             style={[
               styles.surface,
               { width: layout.cardWidth, height: layout.cardHeight },
+              reduceTransparency && { backgroundColor: '#1C1C1E' },
               s.surface,
             ]}
           >
-            <BlurView
-              intensity={GLASS.blurIntensity}
-              tint={GLASS.blurTint}
-              style={[
-                StyleSheet.absoluteFillObject,
-                { width: layout.cardWidth, height: layout.cardHeight },
-              ]}
-              pointerEvents="none"
-            />
-            <LinearGradient
-              colors={[GLASS.specularStart, GLASS.specularEnd]}
-              start={{ x: 0.5, y: 0 }}
-              end={{ x: 0.5, y: 1 }}
-              style={styles.sheen}
-              pointerEvents="none"
-            />
+            {!reduceTransparency && (
+              <>
+                <BlurView
+                  intensity={MORPH_PILL_GLASS.blurIntensity}
+                  tint={MORPH_PILL_GLASS.blurTint}
+                  style={[
+                    StyleSheet.absoluteFillObject,
+                    { width: layout.cardWidth, height: layout.cardHeight },
+                  ]}
+                  pointerEvents="none"
+                />
+                <LinearGradient
+                  colors={[MORPH_PILL_GLASS.specularStart, MORPH_PILL_GLASS.specularEnd]}
+                  start={{ x: 0.5, y: 0 }}
+                  end={{ x: 0.5, y: 1 }}
+                  style={styles.sheen}
+                  pointerEvents="none"
+                />
+              </>
+            )}
             <Animated.View
               style={[
                 StyleSheet.absoluteFillObject,
@@ -154,11 +167,11 @@ const styles = StyleSheet.create({
     position: 'absolute',
     overflow: 'hidden',
     borderCurve: 'continuous',
-    borderWidth: GLASS.borderWidth,
-    borderColor: GLASS.borderColor,
-    borderTopColor: GLASS.borderTop,
-    borderBottomColor: GLASS.borderBottom,
-    backgroundColor: GLASS.background,
+    borderWidth: MORPH_PILL_GLASS.borderWidth,
+    borderColor: MORPH_PILL_GLASS.borderColor,
+    borderTopColor: MORPH_PILL_GLASS.borderTop,
+    borderBottomColor: MORPH_PILL_GLASS.borderBottom,
+    backgroundColor: MORPH_PILL_GLASS.background,
   },
   sheen: {
     position: 'absolute',

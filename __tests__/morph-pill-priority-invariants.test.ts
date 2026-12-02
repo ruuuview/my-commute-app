@@ -1,4 +1,10 @@
-import { usePillStore, PRIORITY, showMorphPill } from '../store/pillStore';
+import {
+  usePillStore,
+  PRIORITY,
+  PRIMER_PILL_COPY,
+  PRIMER_PILL_HEIGHT,
+  showMorphPill,
+} from '../store/pillStore';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 
 describe('Morph Pill Priority & Preemption Invariants', () => {
@@ -97,18 +103,46 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
     expect(usePillStore.getState().active?.id).toBe('dis-1');
   });
 
-  it('enforces showMorphPill API works exclusively for permissions (location and notifications)', () => {
+  it('enforces showMorphPill API works exclusively for permissions (location and notifications) using PRIMER_PILL_COPY', () => {
+    expect(PRIMER_PILL_COPY.locationAlways.title).toBe('Let me watch your station for you.');
+    expect(PRIMER_PILL_COPY.locationAlways.message).toBe('Live trains hit Lock Screen as you walk in.');
+    expect(PRIMER_PILL_COPY.notifications.title).toBe('Tube delayed? Stay in bed longer.');
+    expect(PRIMER_PILL_COPY.notifications.message).toBe(
+      'Live delay notifications for your lines before you get dressed.',
+    );
+
+    // Never use "alerts" in notifications copy
+    expect(PRIMER_PILL_COPY.notifications.title.toLowerCase()).not.toContain('alerts');
+    expect(PRIMER_PILL_COPY.notifications.message.toLowerCase()).not.toContain('alerts');
+
     showMorphPill('location');
-    expect(usePillStore.getState().active?.kind).toBe('primer');
-    expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
-    expect(usePillStore.getState().active?.title).toBe('Live commute tracking');
+    const locPill = usePillStore.getState().active;
+    expect(locPill?.kind).toBe('primer');
+    expect(locPill?.id).toBe('primer-locationAlways');
+    expect(locPill?.title).toBe('Let me watch your station for you.');
+    expect(locPill?.message).toBe('Live trains hit Lock Screen as you walk in.');
+    expect(locPill?.actionLabel).toBe('Allow Location');
+    expect(locPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.locationAlways);
+
+    // Same-ID in-place refresh when OS state flips to denied/blocked
+    showMorphPill('location', { isDenied: true });
+    expect(usePillStore.getState().active?.actionLabel).toBe('Open Settings');
 
     usePillStore.getState().clearPill();
 
     showMorphPill('notifications');
-    expect(usePillStore.getState().active?.kind).toBe('primer');
-    expect(usePillStore.getState().active?.id).toBe('primer-notifications');
-    expect(usePillStore.getState().active?.title).toBe('Disruption alerts');
+    const notifPill = usePillStore.getState().active;
+    expect(notifPill?.kind).toBe('primer');
+    expect(notifPill?.id).toBe('primer-notifications');
+    expect(notifPill?.title).toBe('Tube delayed? Stay in bed longer.');
+    expect(notifPill?.message).toBe(
+      'Live delay notifications for your lines before you get dressed.',
+    );
+    expect(notifPill?.actionLabel).toBe('Allow Notifications');
+    expect(notifPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.notifications);
+
+    showMorphPill('notifications', { isDenied: true });
+    expect(usePillStore.getState().active?.actionLabel).toBe('Open Settings');
   });
 
   it('tracks primer presentation counter and caps at 2 presentations', () => {

@@ -62,6 +62,7 @@ export interface PermissionEntry {
   decision: PermissionDecision;
   lastAskedAt: number | null;
   askCount: number;
+  osBlocked?: boolean;
 }
 
 export const COOLDOWN_MS = 7 * 24 * 60 * 60 * 1000; // 7-day cooldown after decline
@@ -71,6 +72,7 @@ const DEFAULT_ENTRY: PermissionEntry = {
   decision: 'not_asked',
   lastAskedAt: null,
   askCount: 0,
+  osBlocked: false,
 };
 
 export const PRIMER_COPY: Record<PermissionKey, { title: string; body: string; button: string }> = {
@@ -101,7 +103,11 @@ interface PermissionOrchestratorState {
   tier1HitCount: number;
   upgradePrimerShownAt: number | null;
   settingsNudgeDismissedAt: number | null;
-  recordDecision: (key: PermissionKey, decision: PermissionDecision) => void;
+  recordDecision: (
+    key: PermissionKey,
+    decision: PermissionDecision,
+    opts?: { osBlocked?: boolean; fromPrompt?: boolean }
+  ) => void;
   recordTier1Hit: () => number;
   dismissSettingsNudge: () => void;
 }
@@ -119,7 +125,7 @@ export const usePermissionOrchestrator = create<PermissionOrchestratorState>()(
       upgradePrimerShownAt: null,
       settingsNudgeDismissedAt: null,
 
-      recordDecision: (key, decision) => {
+      recordDecision: (key, decision, opts) => {
         // Mirror granted/denied into the legacy preferences store so
         // existing consumers (geofence sync, dashboard switches) stay in
         // sync without touching them.
@@ -135,16 +141,43 @@ export const usePermissionOrchestrator = create<PermissionOrchestratorState>()(
           }
         }
         set((state) => {
-          if (state.permissions[key]?.decision === decision) {
+          const prev = state.permissions[key] ?? { ...DEFAULT_ENTRY };
+          const nextOsBlocked =
+            decision === 'granted'
+              ? false
+              : opts?.osBlocked !== undefined
+                ? opts.osBlocked
+                : prev.osBlocked;
+
+          if (opts?.fromPrompt) {
+            return {
+              permissions: {
+                ...state.permissions,
+                [key]: {
+                  decision,
+                  lastAskedAt: Date.now(),
+                  askCount: (prev.askCount ?? 0) + 1,
+                  osBlocked: nextOsBlocked ?? false,
+                },
+              },
+            };
+          }
+
+          if (prev.decision === decision && prev.osBlocked === nextOsBlocked) {
             return state;
           }
+
           return {
             permissions: {
               ...state.permissions,
               [key]: {
                 decision,
-                lastAskedAt: decision === 'granted' || decision === 'denied' ? Date.now() : state.permissions[key]?.lastAskedAt ?? null,
-                askCount: state.permissions[key]?.askCount ?? 0,
+                lastAskedAt:
+                  prev.decision !== decision && (decision === 'granted' || decision === 'denied')
+                    ? Date.now()
+                    : prev.lastAskedAt ?? null,
+                askCount: prev.askCount ?? 0,
+                osBlocked: nextOsBlocked ?? false,
               },
             },
           };
@@ -178,6 +211,13 @@ export function isAnyPermissionDialogActive(): boolean {
 
 export function getPermissionEntry(key: PermissionKey): PermissionEntry {
   return usePermissionOrchestrator.getState().permissions[key] ?? { ...DEFAULT_ENTRY };
+}
+
+export function isPrimerSettingsOnly(key: PermissionKey): boolean {
+  const entry = getPermissionEntry(key);
+  if (entry.decision === 'granted') return false;
+  if (entry.osBlocked === true) return true;
+  return key === 'locationAlways' && entry.decision === 'denied';
 }
 
 /**
@@ -225,36 +265,63 @@ export function subscribePrimer(listener: PrimerListener): () => void {
 
 // ── The ONE entry point for every permission ask ────────────────────
 
-async function osPrompt(key: PermissionKey): Promise<boolean> {
+async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlocked: boolean }> {
   switch (key) {
     case 'locationWhenInUse': {
       const fg = await Location.requestForegroundPermissionsAsync();
-      return fg.status === 'granted';
+      const granted = Boolean(fg?.granted || fg?.status === 'granted');
+      return {
+        granted,
+        osBlocked: !granted && (fg?.canAskAgain === false || fg?.status === 'denied'),
+      };
     }
     case 'locationAlways': {
       // 2-step progressive authorization: ensure While-Using (foreground) is
       // granted first before prompting the native background (Always) dialog.
       let fg = await Location.getForegroundPermissionsAsync();
-      if (fg.status !== 'granted') {
+      let fgGranted = Boolean(fg?.granted || fg?.status === 'granted');
+      if (!fgGranted) {
         fg = await Location.requestForegroundPermissionsAsync();
-        if (fg.status !== 'granted') return false;
+        fgGranted = Boolean(fg?.granted || fg?.status === 'granted');
+        if (!fgGranted) {
+          return {
+            granted: false,
+            osBlocked: fg?.canAskAgain === false || fg?.status === 'denied',
+          };
+        }
       }
       const bg = await Location.requestBackgroundPermissionsAsync();
-      return bg.status === 'granted';
+      const bgGranted = Boolean(bg?.granted || bg?.status === 'granted');
+      return {
+        granted: bgGranted,
+        osBlocked: !bgGranted && (bg?.canAskAgain === false || bg?.status === 'denied'),
+      };
     }
     case 'notifications': {
       const res = await Notifications.requestPermissionsAsync({
         ios: { allowAlert: true, allowBadge: true, allowSound: true },
       });
-      return res.status === 'granted';
+      const granted = Boolean(
+        res?.granted ||
+        res?.status === 'granted' ||
+        (res?.ios && (res.ios.status === 2 || res.ios.status === 3 || res.ios.allowsAlert))
+      );
+      return {
+        granted,
+        osBlocked: !granted && res?.canAskAgain === false,
+      };
     }
     case 'calendar': {
       const cal = await import('expo-calendar');
       const res = await cal.requestCalendarPermissionsAsync();
-      return res.status === cal.PermissionStatus.GRANTED;
+      const granted = res?.status === cal.PermissionStatus.GRANTED;
+      return {
+        granted,
+        osBlocked: !granted && res?.canAskAgain === false,
+      };
     }
     default:
-      return false;
+      return { granted: false, osBlocked: false };
   }
 }
 
@@ -310,9 +377,11 @@ export async function requestPermission(
       }
     }
 
-    const granted = await osPrompt(key);
+    const { granted, osBlocked } = await osPrompt(key);
     const decision: PermissionDecision = granted ? 'granted' : 'denied';
-    usePermissionOrchestrator.getState().recordDecision(key, decision);
+    usePermissionOrchestrator
+      .getState()
+      .recordDecision(key, decision, { osBlocked, fromPrompt: true });
     track(granted ? 'permission_granted' : 'permission_denied', { key });
     return decision;
   } finally {
@@ -336,21 +405,47 @@ export function notifyTier1GeofenceHit(): number {
  */
 export async function refreshPermissionStateFromOs(): Promise<void> {
   try {
-    const locBg = await Location.getBackgroundPermissionsAsync();
-    const isLocBgGranted = Boolean(locBg.granted || locBg.status === 'granted');
-    usePermissionOrchestrator.getState().recordDecision('locationAlways', isLocBgGranted ? 'granted' : 'denied');
+    const store = usePermissionOrchestrator.getState();
 
     const locFg = await Location.getForegroundPermissionsAsync();
-    const isLocFgGranted = Boolean(locFg.granted || locFg.status === 'granted');
-    usePermissionOrchestrator.getState().recordDecision('locationWhenInUse', isLocFgGranted ? 'granted' : 'denied');
+    const isLocFgGranted = Boolean(locFg?.granted || locFg?.status === 'granted');
+    const isLocFgDenied = !isLocFgGranted && (locFg?.status === 'denied' || locFg?.canAskAgain === false);
+    if (isLocFgGranted) {
+      store.recordDecision('locationWhenInUse', 'granted', { osBlocked: false });
+    } else if (isLocFgDenied) {
+      store.recordDecision('locationWhenInUse', 'denied', {
+        osBlocked: locFg?.canAskAgain === false || locFg?.status === 'denied',
+      });
+    } else if (getPermissionEntry('locationWhenInUse').decision === 'granted') {
+      store.recordDecision('locationWhenInUse', 'not_asked', { osBlocked: false });
+    }
+
+    const locBg = await Location.getBackgroundPermissionsAsync();
+    const isLocBgGranted = Boolean(locBg?.granted || locBg?.status === 'granted');
+    const isLocBgDenied = !isLocBgGranted && (locBg?.status === 'denied' || locBg?.canAskAgain === false);
+    if (isLocBgGranted) {
+      store.recordDecision('locationAlways', 'granted', { osBlocked: false });
+    } else if (isLocBgDenied || isLocFgDenied) {
+      store.recordDecision('locationAlways', 'denied', { osBlocked: true });
+    } else if (getPermissionEntry('locationAlways').decision === 'granted') {
+      store.recordDecision('locationAlways', 'not_asked', { osBlocked: false });
+    }
 
     const notif = await Notifications.getPermissionsAsync();
     const isNotifGranted = Boolean(
-      notif.granted ||
-      notif.status === 'granted' ||
-      (notif.ios && (notif.ios.status === 2 || notif.ios.status === 3 || notif.ios.allowsAlert))
+      notif?.granted ||
+      notif?.status === 'granted' ||
+      (notif?.ios && (notif.ios.status === 2 || notif.ios.status === 3 || notif.ios.allowsAlert))
     );
-    usePermissionOrchestrator.getState().recordDecision('notifications', isNotifGranted ? 'granted' : 'denied');
+    if (isNotifGranted) {
+      store.recordDecision('notifications', 'granted', { osBlocked: false });
+    } else if (notif?.status === 'denied' || notif?.canAskAgain === false) {
+      store.recordDecision('notifications', 'denied', {
+        osBlocked: notif?.canAskAgain === false,
+      });
+    } else if (getPermissionEntry('notifications').decision === 'granted') {
+      store.recordDecision('notifications', 'not_asked', { osBlocked: false });
+    }
   } catch (err) {
     console.warn('[permissionOrchestrator] Error refreshing OS permission states:', err);
   }

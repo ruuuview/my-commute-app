@@ -30,10 +30,10 @@ describe('Dynamic Island visual tokens', () => {
     expect(contentSrc).toContain('useReduceTransparency');
     expect(contentSrc).toContain('#1C1C1E');
     expect(contentSrc).not.toContain('LinearGradient');
-    // Hybrid surface: native clear glass on iOS 26+, never a dark wash
+    // Hybrid surface: native regular dark glass on iOS 26+, never a dark wash
     expect(contentSrc).toContain('GlassView');
-    expect(contentSrc).toContain('glassEffectStyle="clear"');
-    expect(contentSrc).not.toContain('colorScheme="dark"');
+    expect(contentSrc).toContain('glassEffectStyle="regular"');
+    expect(contentSrc).toContain('colorScheme="dark"');
     expect(contentSrc).not.toContain('tintOverlay');
     expect(INK_CLEAR_END).toBeLessThanOrEqual(GLASS_IN_END);
   });

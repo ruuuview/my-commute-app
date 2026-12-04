@@ -15,7 +15,7 @@ import {
 } from '../constants/notification.consts';
 import type { INotificationLayout } from '../interfaces/notification-layout.interface';
 
-const CARD_MAX_HEIGHT = 126;
+const CARD_MAX_HEIGHT = 96;
 
 interface IGetNotificationLayout {
   width: number;

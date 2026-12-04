@@ -62,20 +62,20 @@ export const PRIORITY: Record<PillKind, number> = {
 export type MorphPillReason = 'location' | 'notifications';
 
 export const PRIMER_PILL_HEIGHT = {
-  locationAlways: 112,
-  notifications: 126,
+  locationAlways: 96,
+  notifications: 96,
 } as const;
 
 export const PRIMER_PILL_COPY = {
   locationAlways: {
     title: 'Let me watch your station for you.',
-    message: 'Live trains hit Lock Screen as you walk in.',
+    message: 'Trains on Lock Screen near your station.',
     actionLabel: 'Allow Location',
     deniedActionLabel: 'Open Settings',
   },
   notifications: {
     title: 'Tube delayed? Stay in bed longer.',
-    message: 'Live delay notifications for your lines before you get dressed.',
+    message: 'Live delay notifications for your lines',
     actionLabel: 'Allow Notifications',
     deniedActionLabel: 'Open Settings',
   },

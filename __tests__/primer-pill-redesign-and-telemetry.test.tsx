@@ -112,31 +112,31 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
     it.each([
       {
         primerKey: 'locationAlways' as const,
-        symbol: 'location.fill',
+        emoji: '📍',
         actionLabel: 'Allow Location',
         expectedCta: 'Allow Location →',
       },
       {
         primerKey: 'locationAlways' as const,
-        symbol: 'location.fill',
+        emoji: '📍',
         actionLabel: 'Open Settings',
         expectedCta: 'Open Settings →',
       },
       {
         primerKey: 'notifications' as const,
-        symbol: 'bell.badge.fill',
+        emoji: '🔔',
         actionLabel: 'Allow Notifications',
         expectedCta: 'Allow Notifications →',
       },
       {
         primerKey: 'notifications' as const,
-        symbol: 'bell.badge.fill',
+        emoji: '🔔',
         actionLabel: 'Open Settings',
         expectedCta: 'Open Settings →',
       },
     ])(
-      'renders $primerKey ($actionLabel) with 36x36 squircle, single arrow, 32x3 grabber, and zero clutter',
-      async ({ primerKey, symbol, actionLabel, expectedCta }) => {
+      'renders $primerKey ($actionLabel) with 36x36 frosted squircle, emoji icon, single arrow, single-line copy, no grabber, and zero clutter',
+      async ({ primerKey, emoji, actionLabel, expectedCta }) => {
         const copy = PRIMER_PILL_COPY[primerKey];
         const screen = await render(
           <PillContent
@@ -158,24 +158,50 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         const subtitleNode = screen.getByText(copy.message);
         expect(titleNode.props.maxFontSizeMultiplier).toBe(1.2);
         expect(subtitleNode.props.maxFontSizeMultiplier).toBe(1.15);
-        expect(subtitleNode.props.numberOfLines).toBe(2);
+        // 96pt capsule: one line only, rendered at its declared size. Auto-shrink
+        // was removed because `adjustsFontSizeToFit` collapsed the subtitle to
+        // near-illegible glyphs on New Architecture; the copy now measures inside
+        // the 263pt text column at 375pt width, so no shrink is needed.
+        expect(subtitleNode.props.numberOfLines).toBe(1);
+        expect(subtitleNode.props.adjustsFontSizeToFit).toBeUndefined();
+        expect(subtitleNode.props.minimumFontScale).toBeUndefined();
+        expect(titleNode.props.adjustsFontSizeToFit).toBeUndefined();
+        expect(titleNode.props.minimumFontScale).toBeUndefined();
 
-        // 36x36 squircle + 18pt SF Symbol
+        // 36x36 frosted glass squircle + 20pt native Apple emoji
         const squircle = screen.getByTestId('primer-squircle');
         const squircleStyle = flattenStyles(squircle.props.style);
         expect(squircleStyle.width).toBe(36);
         expect(squircleStyle.height).toBe(36);
+        expect(squircleStyle.backgroundColor).toBe('rgba(255, 255, 255, 0.12)');
+        expect(squircleStyle.borderColor).toBe('rgba(255, 255, 255, 0.28)');
 
-        const sym = screen.getByTestId(`symbol-${symbol}`);
-        expect(sym.props.accessibilityLabel).toBe(`symbol:${symbol}:18:#38BDF8`);
+        const emojiNode = screen.getByTestId('primer-emoji');
+        const emojiStyle = flattenStyles(emojiNode.props.style);
+        expect(emojiNode.props.children).toBe(emoji);
+        expect(emojiStyle.fontSize).toBe(20);
+        expect(emojiStyle.includeFontPadding).toBe(false);
 
-        // 32x3 centered bottom grabber with pointerEvents="none"
-        const grabber = screen.getByTestId('primer-grabber');
-        const grabberStyle = flattenStyles(grabber.props.style);
-        expect(grabberStyle.width).toBe(32);
-        expect(grabberStyle.height).toBe(3);
-        expect(grabberStyle.alignSelf).toBe('center');
-        expect(grabber.props.pointerEvents).toBe('none');
+        const subtitleStyle = flattenStyles(subtitleNode.props.style);
+        expect(subtitleStyle.color).toBe('rgba(255, 255, 255, 0.92)');
+        expect(subtitleStyle.fontSize).toBe(13);
+        expect(subtitleStyle.lineHeight).toBe(18);
+
+        // Compact specular white bottom-right CTA (non-Pressable View inside card GestureDetector)
+        const cta = screen.getByTestId('primer-cta');
+        const ctaStyle = flattenStyles(cta.props.style);
+        const ctaTextStyle = flattenStyles(screen.getByText(expectedCta).props.style);
+        expect(cta.type).toBe('View');
+        expect(ctaStyle.alignSelf).toBe('flex-end');
+        expect(ctaStyle.width).toBeUndefined();
+        expect(ctaStyle.height).toBe(28);
+        expect(ctaStyle.borderRadius).toBe(14);
+        expect(ctaStyle.backgroundColor).toBe('rgba(255, 255, 255, 0.92)');
+        expect(ctaStyle.backgroundColor).not.toBe('#38BDF8');
+        expect(ctaTextStyle.color).toBe('#07103a');
+
+        // No grabber: the 96pt capsule drops the 32x3 affordance entirely.
+        expect(screen.queryByTestId('primer-grabber')).toBeNull();
 
         // Zero legacy primerDot, zero "Not now", zero close "×"
         const treeJson = JSON.stringify(screen.toJSON());
@@ -297,7 +323,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
       };
     }
 
-    it('renders native GlassView glassEffectStyle="clear" with zero dark wash when Reduce Transparency is OFF and native glass is ready', async () => {
+    it('renders native GlassView glassEffectStyle="regular" with dark colorScheme and zero dark wash when Reduce Transparency is OFF and native glass is ready', async () => {
       jest.spyOn(useReduceTransparencyModule, 'useReduceTransparency').mockReturnValue(false);
       const ctx = makeContext();
       const screen = await render(
@@ -306,17 +332,16 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         </DynamicNotificationsContext.Provider>,
       );
 
-      // Native clear glass mounts (iOS 26+ equivalent), no BlurView fallback
+      // Native regular frosted glass mounts (iOS 26+ matching FractalGlassTabBar), no BlurView fallback
       const glass = screen.getByTestId('mock-glass-view');
-      expect(glass.props.glassEffectStyle).toBe('clear');
-      expect(glass.props.colorScheme).toBeUndefined();
+      expect(glass.props.glassEffectStyle).toBe('regular');
+      expect(glass.props.colorScheme).toBe('dark');
       expect(glass.props.tintColor).toBeUndefined();
       expect(screen.queryByTestId('morph-pill-blur-view')).toBeNull();
 
       const tree = JSON.stringify(screen.toJSON());
       expect(tree).toContain('Allow Notifications');
       expect(tree).toContain('swipe up to dismiss');
-      expect(tree).not.toContain('colorScheme="dark"');
       expect(tree).not.toContain('tintOverlay');
     });
 

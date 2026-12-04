@@ -105,10 +105,12 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
 
   it('enforces showMorphPill API works exclusively for permissions (location and notifications) using PRIMER_PILL_COPY', () => {
     expect(PRIMER_PILL_COPY.locationAlways.title).toBe('Let me watch your station for you.');
-    expect(PRIMER_PILL_COPY.locationAlways.message).toBe('Live trains hit Lock Screen as you walk in.');
+    expect(PRIMER_PILL_COPY.locationAlways.message).toBe(
+      'Trains on Lock Screen near your station.'
+    );
     expect(PRIMER_PILL_COPY.notifications.title).toBe('Tube delayed? Stay in bed longer.');
     expect(PRIMER_PILL_COPY.notifications.message).toBe(
-      'Live delay notifications for your lines before you get dressed.',
+      'Live delay notifications for your lines',
     );
 
     // Never use "alerts" in notifications copy
@@ -120,7 +122,7 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
     expect(locPill?.kind).toBe('primer');
     expect(locPill?.id).toBe('primer-locationAlways');
     expect(locPill?.title).toBe('Let me watch your station for you.');
-    expect(locPill?.message).toBe('Live trains hit Lock Screen as you walk in.');
+    expect(locPill?.message).toBe('Trains on Lock Screen near your station.');
     expect(locPill?.actionLabel).toBe('Allow Location');
     expect(locPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.locationAlways);
 
@@ -136,7 +138,7 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
     expect(notifPill?.id).toBe('primer-notifications');
     expect(notifPill?.title).toBe('Tube delayed? Stay in bed longer.');
     expect(notifPill?.message).toBe(
-      'Live delay notifications for your lines before you get dressed.',
+      'Live delay notifications for your lines',
     );
     expect(notifPill?.actionLabel).toBe('Allow Notifications');
     expect(notifPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.notifications);

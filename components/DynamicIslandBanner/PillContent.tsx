@@ -1,7 +1,5 @@
 import React, { useEffect } from 'react';
 import { AccessibilityInfo, StyleSheet, Text, View } from 'react-native';
-import { SymbolView } from 'expo-symbols';
-import type { SymbolViewProps } from 'expo-symbols';
 import type { NotificationTier } from './interfaces/dynamic-notification.interface';
 import { LINE_IDENTITY_COLORS } from '../../constants/lineColors';
 import { PRIMER_PILL_COPY } from '../../store/pillStore';
@@ -42,16 +40,15 @@ export function PillContent({
   // primer request shortLine: 'ALERTS'. The bilateral layout below renders
   // only for primers; every other kind keeps the legacy layout.
   const isPrimer = primerKey !== undefined || shortLine === 'ALERTS';
-  // Icon resolution: 'locationAlways' → location.fill, 'notifications' →
-  // bell.badge.fill. The primerKey prop (threaded by PillBridge) is the
-  // deterministic path; the title fallback below only fires if it is absent.
+  // Icon resolution: 'locationAlways' → 📍, 'notifications' → 🔔.
+  // The primerKey prop (threaded by PillBridge) is the deterministic path;
+  // the title fallback below only fires if it is absent.
   const resolvedPrimerKey: 'locationAlways' | 'notifications' =
     primerKey ??
     (title === PRIMER_PILL_COPY.locationAlways.title || title === 'Live commute tracking'
       ? 'locationAlways'
       : 'notifications');
-  const primerSymbol: SymbolViewProps['name'] =
-    resolvedPrimerKey === 'locationAlways' ? 'location.fill' : 'bell.badge.fill';
+  const primerEmoji = resolvedPrimerKey === 'locationAlways' ? '📍' : '🔔';
   const rawCtaLabel = (
     actionLabel ?? PRIMER_PILL_COPY[resolvedPrimerKey].actionLabel
   ).replace(/\s*→\s*$/, '');
@@ -104,33 +101,32 @@ export function PillContent({
     >
       {isPrimer ? (
         <>
-          {/* Primer 2-row symmetrical layout:
-              Row 1: 36x36 sky-blue squircle + aligned title/subtitle column.
-              Row 2: Full-width 36pt capsule CTA + centered 32x3 swipe grabber.
+          {/* Primer single-column layout (96pt):
+              Row 1: 36x36 frosted emoji squircle + aligned title/subtitle column.
+              Row 2: bottom-right 28pt capsule CTA.
               Whole pill surface remains the >44pt touch target via GestureDetector. */}
           <View style={styles.primerRow1}>
             <View testID="primer-squircle" style={styles.primerSquircle}>
-              <SymbolView
-                name={primerSymbol}
-                size={18}
-                tintColor="#38BDF8"
-                weight="semibold"
-                fallback={null}
-              />
+              <Text
+                testID="primer-emoji"
+                style={styles.primerEmoji}
+                maxFontSizeMultiplier={1.15}
+              >
+                {primerEmoji}
+              </Text>
             </View>
             <View style={styles.primerTextCol}>
               <Text
                 style={styles.primerTitle}
                 numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.85}
+                ellipsizeMode="tail"
                 maxFontSizeMultiplier={1.2}
               >
                 {title}
               </Text>
               <Text
                 style={styles.primerSubtitle}
-                numberOfLines={2}
+                numberOfLines={1}
                 ellipsizeMode="tail"
                 maxFontSizeMultiplier={1.15}
               >
@@ -139,7 +135,7 @@ export function PillContent({
             </View>
           </View>
           <View style={styles.primerFooter}>
-            <View style={styles.primerCta}>
+            <View testID="primer-cta" style={styles.primerCta}>
               <Text
                 style={styles.primerCtaText}
                 numberOfLines={1}
@@ -148,11 +144,6 @@ export function PillContent({
                 {primerCtaText}
               </Text>
             </View>
-            <View
-              testID="primer-grabber"
-              pointerEvents="none"
-              style={styles.primerGrabber}
-            />
           </View>
         </>
       ) : (
@@ -284,10 +275,14 @@ const styles = StyleSheet.create({
   // itself stays untouched — transparent, no fills, no scrims.
   primerPill: {
     paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 6,
+    paddingTop: 8,
+    paddingBottom: 8,
     height: '100%',
-    justifyContent: 'space-between',
+    // 40pt text row (20pt title line box at 14.5pt + 2pt gap + 18pt subtitle
+    // line) is taller than the 36pt squircle, so the row wins:
+    // 8 + 40 + 8 + 28 + 8 = 92pt inside 96pt. The 4pt surplus absorbs
+    // Dynamic Type growth before the footer margin compresses.
+    justifyContent: 'center',
   },
   primerRow1: {
     flexDirection: 'row',
@@ -300,12 +295,19 @@ const styles = StyleSheet.create({
     height: 36,
     borderRadius: 10,
     borderCurve: 'continuous',
-    backgroundColor: 'rgba(56, 189, 248, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(56, 189, 248, 0.35)',
+    borderColor: 'rgba(255, 255, 255, 0.28)',
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
+    overflow: 'visible',
+  },
+  primerEmoji: {
+    fontSize: 20,
+    textAlign: 'center',
+    includeFontPadding: false,
+    overflow: 'visible',
   },
   primerTextCol: {
     flex: 1,
@@ -313,41 +315,36 @@ const styles = StyleSheet.create({
   },
   primerTitle: {
     fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 13.5,
+    fontSize: 14.5,
     color: '#FFFFFF',
     letterSpacing: -0.2,
   },
   primerSubtitle: {
     fontFamily: 'SpaceGrotesk_500Medium',
-    fontSize: 12,
-    color: 'rgba(255, 255, 255, 0.78)',
-    lineHeight: 16,
+    fontSize: 13,
+    color: 'rgba(255, 255, 255, 0.92)',
+    lineHeight: 18,
   },
   primerFooter: {
     width: '100%',
-    gap: 8,
+    gap: 0,
+    marginTop: 8,
   },
   primerCta: {
-    width: '100%',
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#38BDF8',
+    alignSelf: 'flex-end',
+    height: 28,
+    borderRadius: 14,
+    borderCurve: 'continuous',
+    backgroundColor: 'rgba(255, 255, 255, 0.92)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 14,
   },
   primerCtaText: {
     fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 13.5,
-    color: '#051320',
+    fontSize: 12.5,
+    color: '#07103a',
     letterSpacing: -0.1,
-  },
-  primerGrabber: {
-    alignSelf: 'center',
-    width: 32,
-    height: 3,
-    borderRadius: 1.5,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
   },
   pillCompact: {
     paddingVertical: 12,

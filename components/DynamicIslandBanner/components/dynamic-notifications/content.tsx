@@ -101,7 +101,7 @@ const Content: React.FC<INotificationContent> &
             style,
           ]}
         >
-          {/* Layer 1: Morph pill surface — exactly one of native clear glass / blur / opaque */}
+          {/* Layer 1: Morph pill surface — exactly one of native regular dark glass / blur / opaque */}
           <Animated.View
             style={[
               styles.surface,
@@ -110,9 +110,10 @@ const Content: React.FC<INotificationContent> &
               s.surface,
             ]}
           >
-            {surfaceMode === 'native-clear-glass' && (
+            {surfaceMode === 'native-regular-glass' && (
               <GlassView
-                glassEffectStyle="clear"
+                glassEffectStyle="regular"
+                colorScheme="dark"
                 style={[
                   StyleSheet.absoluteFillObject,
                   {

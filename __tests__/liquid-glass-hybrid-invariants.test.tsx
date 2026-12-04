@@ -5,7 +5,7 @@ describe('resolveMorphPillSurfaceMode (mutual exclusion invariant)', () => {
   it.each([
     { reduceTransparency: true, nativeGlassAvailable: true, expected: 'opaque-a11y' as MorphPillSurfaceMode },
     { reduceTransparency: true, nativeGlassAvailable: false, expected: 'opaque-a11y' as MorphPillSurfaceMode },
-    { reduceTransparency: false, nativeGlassAvailable: true, expected: 'native-clear-glass' as MorphPillSurfaceMode },
+    { reduceTransparency: false, nativeGlassAvailable: true, expected: 'native-regular-glass' as MorphPillSurfaceMode },
     { reduceTransparency: false, nativeGlassAvailable: false, expected: 'blur-fallback' as MorphPillSurfaceMode },
   ])(
     'returns $expected when reduceTransparency=$reduceTransparency and nativeGlassAvailable=$nativeGlassAvailable',
@@ -19,11 +19,11 @@ describe('resolveMorphPillSurfaceMode (mutual exclusion invariant)', () => {
   it('guarantees strict mutual exclusion — GlassView and BlurView never mount together', () => {
     const modes: MorphPillSurfaceMode[] = [
       'opaque-a11y',
-      'native-clear-glass',
+      'native-regular-glass',
       'blur-fallback',
     ];
     for (const mode of modes) {
-      const glassMounts = mode === 'native-clear-glass';
+      const glassMounts = mode === 'native-regular-glass';
       const blurMounts = mode === 'blur-fallback';
       expect(glassMounts && blurMounts).toBe(false);
     }

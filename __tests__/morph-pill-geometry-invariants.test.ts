@@ -8,7 +8,7 @@ import {
   TIER_HEIGHT,
   tierRadius,
 } from '../components/DynamicIslandBanner/components/dynamic-notifications/root';
-import { PRIMER_PILL_HEIGHT } from '../store/pillStore';
+import { PRIMER_PILL_COPY, PRIMER_PILL_HEIGHT } from '../store/pillStore';
 
 jest.mock('@shopify/react-native-skia', () => ({
   Blur: () => null,
@@ -45,16 +45,43 @@ describe('Morph Pill Geometry & Ramp Invariants', () => {
       expect(TIER_HEIGHT.compact).toBe(70);
       expect(TIER_HEIGHT.standard).toBe(84);
       expect(TIER_HEIGHT.expanded).toBe(96);
-      expect(CARD_MAX_HEIGHT).toBe(126);
+      expect(CARD_MAX_HEIGHT).toBe(96);
     });
 
-    it('clamps tierRadius <= 30 across all canonical and primer heights', () => {
+    it('clamps tierRadius <= 30 across all canonical heights and legacy overshoot heights', () => {
       expect(tierRadius(70)).toBe(26);
       expect(tierRadius(96)).toBe(30);
+      // Defensive clamp proof: retired slab heights must still never exceed 30.
       expect(tierRadius(112)).toBe(30);
       expect(tierRadius(126)).toBe(30);
-      expect(PRIMER_PILL_HEIGHT.locationAlways).toBe(112);
-      expect(PRIMER_PILL_HEIGHT.notifications).toBe(126);
+    });
+
+    it('unifies both permission primers on the canonical 96pt expanded tier', () => {
+      expect(PRIMER_PILL_HEIGHT.locationAlways).toBe(TIER_HEIGHT.expanded);
+      expect(PRIMER_PILL_HEIGHT.notifications).toBe(TIER_HEIGHT.expanded);
+      expect(PRIMER_PILL_HEIGHT.locationAlways).toBe(96);
+      expect(PRIMER_PILL_HEIGHT.notifications).toBe(96);
+    });
+
+    it('locks single-line witty primer copy inside the measured 375pt text column', () => {
+      expect(PRIMER_PILL_COPY.locationAlways.title).toBe('Let me watch your station for you.');
+      expect(PRIMER_PILL_COPY.locationAlways.message).toBe(
+        'Trains on Lock Screen near your station.'
+      );
+      expect(PRIMER_PILL_COPY.notifications.title).toBe('Tube delayed? Stay in bed longer.');
+      expect(PRIMER_PILL_COPY.notifications.message).toBe(
+        'Live delay notifications for your lines'
+      );
+      // Width budget: a 375pt viewport gives the text column 263pt
+      // (343pt card - 32pt pill padding - 36pt squircle - 12pt gap).
+      // SpaceGrotesk measures 252.2pt for 40 chars at 13pt, so 40 chars is the
+      // hard ceiling that still renders at full size with no auto-shrink.
+      for (const copy of Object.values(PRIMER_PILL_COPY)) {
+        expect(copy.title.length).toBeLessThanOrEqual(34);
+        expect(copy.message.length).toBeLessThanOrEqual(40);
+        expect(copy.title).not.toContain('\n');
+        expect(copy.message).not.toContain('\n');
+      }
     });
 
     it('buildNotificationGeometry stays strictly bounded within 375pt and 393pt viewports for all tiers and primer heights', () => {

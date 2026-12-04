@@ -24,7 +24,7 @@ export const isNativeGlassAvailable = available;
 
 export type MorphPillSurfaceMode =
   | 'opaque-a11y'
-  | 'native-clear-glass'
+  | 'native-regular-glass'
   | 'blur-fallback';
 
 export function resolveMorphPillSurfaceMode({
@@ -35,6 +35,6 @@ export function resolveMorphPillSurfaceMode({
   nativeGlassAvailable: boolean;
 }): MorphPillSurfaceMode {
   if (reduceTransparency) return 'opaque-a11y';
-  if (nativeGlassAvailable) return 'native-clear-glass';
+  if (nativeGlassAvailable) return 'native-regular-glass';
   return 'blur-fallback';
 }

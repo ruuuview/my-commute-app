@@ -166,8 +166,9 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
 
       expect(settingsSrc).not.toContain('(84pt)');
       expect(settingsSrc).not.toContain('Auto-dismisses in 5s');
-      expect(settingsSrc).toContain('(126pt)');
-      expect(settingsSrc).toContain('(112pt)');
+      expect(settingsSrc).not.toContain('(126pt)');
+      expect(settingsSrc).not.toContain('(112pt)');
+      expect(settingsSrc).toContain('(96pt)');
       expect(settingsSrc).toContain('Swipe up to dismiss');
 
       const checkOsBlock = settingsSrc.slice(

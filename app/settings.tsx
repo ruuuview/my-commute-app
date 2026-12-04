@@ -1185,13 +1185,13 @@ export default function SettingsScreen() {
 
                   <View style={styles.divider} />
 
-                  {/* Test Notifications Primer Pill (126pt) */}
+                  {/* Test Notifications Primer Pill (96pt) */}
                   <Pressable
                     style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
                     onPress={handleTriggerTestDisruptionPrimer}
                     accessibilityRole="button"
-                    accessibilityLabel="Test Notifications Primer (126pt)"
-                    accessibilityHint="Triggers a 126pt permission primer pill for live delay notifications"
+                    accessibilityLabel="Test Notifications Primer (96pt)"
+                    accessibilityHint="Triggers a 96pt permission primer pill for live delay notifications"
                   >
                     <View style={styles.rowInfo}>
                       <View style={styles.labelRow}>
@@ -1201,7 +1201,7 @@ export default function SettingsScreen() {
                           borderColor="rgba(10, 132, 255, 0.35)"
                         />
                         <Text style={[styles.rowLabel, { color: '#0A84FF' }]}>
-                          Test Notifications Primer (126pt)
+                          Test Notifications Primer (96pt)
                         </Text>
                       </View>
                       <Text style={styles.rowSubtitle}>
@@ -1213,13 +1213,13 @@ export default function SettingsScreen() {
 
                   <View style={styles.divider} />
 
-                  {/* Test Live Tracking Primer Pill (112pt) */}
+                  {/* Test Live Tracking Primer Pill (96pt) */}
                   <Pressable
                     style={({ pressed }) => [styles.actionRow, pressed && styles.actionRowPressed]}
                     onPress={handleTriggerTestTrackingPrimer}
                     accessibilityRole="button"
-                    accessibilityLabel="Test Live Tracking Primer (112pt)"
-                    accessibilityHint="Triggers a 112pt permission primer pill for live station tracking"
+                    accessibilityLabel="Test Live Tracking Primer (96pt)"
+                    accessibilityHint="Triggers a 96pt permission primer pill for live station tracking"
                   >
                     <View style={styles.rowInfo}>
                       <View style={styles.labelRow}>
@@ -1229,7 +1229,7 @@ export default function SettingsScreen() {
                           borderColor="rgba(10, 132, 255, 0.35)"
                         />
                         <Text style={[styles.rowLabel, { color: '#0A84FF' }]}>
-                          Test Live Tracking Primer (112pt)
+                          Test Live Tracking Primer (96pt)
                         </Text>
                       </View>
                       <Text style={styles.rowSubtitle}>

@@ -45,7 +45,7 @@ export function PillContent({
   // the title fallback below only fires if it is absent.
   const resolvedPrimerKey: 'locationAlways' | 'notifications' =
     primerKey ??
-    (title === PRIMER_PILL_COPY.locationAlways.title || title === 'Live commute tracking'
+    (title === PRIMER_PILL_COPY.locationAlways.title
       ? 'locationAlways'
       : 'notifications');
   const primerEmoji = resolvedPrimerKey === 'locationAlways' ? '📍' : '🔔';

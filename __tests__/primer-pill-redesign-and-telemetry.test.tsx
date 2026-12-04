@@ -48,18 +48,6 @@ jest.mock('@shopify/react-native-skia', () => ({
   Skia: { RuntimeEffect: { Make: jest.fn(() => null) } },
 }));
 
-jest.mock('expo-symbols', () => {
-  const ReactLib = jest.requireActual<typeof import('react')>('react');
-  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
-  return {
-    SymbolView: (props: { name: string; size?: number; tintColor?: string }) =>
-      ReactLib.createElement(View, {
-        testID: `symbol-${props.name}`,
-        accessibilityLabel: `symbol:${props.name}:${props.size}:${props.tintColor}`,
-      }),
-  };
-});
-
 jest.mock('expo-blur', () => {
   const ReactLib = jest.requireActual<typeof import('react')>('react');
   const { View } = jest.requireActual<typeof import('react-native')>('react-native');
@@ -257,7 +245,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         x: 16,
         y: 83.33,
         width: 361,
-        height: 126,
+        height: 96,
         radius: 30,
         neckX: 166.5,
         neckY: 30.66,
@@ -301,7 +289,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           islandCenterY: 30.66,
           islandRadius: 18.66,
           cardWidth: 361,
-          cardHeight: 126,
+          cardHeight: 96,
           cardRadius: 30,
           cardTop: 83.33,
           cardLeft: 16,
@@ -429,7 +417,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           title: PRIMER_PILL_COPY.locationAlways.title,
           message: PRIMER_PILL_COPY.locationAlways.message,
           actionLabel: 'Allow Location',
-          cardHeight: 112,
+          cardHeight: 96,
           duration: null,
         });
       });
@@ -441,7 +429,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           title: PRIMER_PILL_COPY.locationAlways.title,
           message: PRIMER_PILL_COPY.locationAlways.message,
           actionLabel: 'Open Settings',
-          cardHeight: 112,
+          cardHeight: 96,
           duration: null,
         });
       });

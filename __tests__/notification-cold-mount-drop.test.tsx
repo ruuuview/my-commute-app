@@ -80,9 +80,9 @@ describe('Cold-mount drop warm-up', () => {
   const pill = (id: string) => ({
     id,
     title: 'Tube delayed? Stay in bed longer.',
-    message: 'Live delay notifications for your lines.',
+    message: 'Live delay notifications for your lines',
     actionLabel: 'Allow Notifications',
-    cardHeight: 126,
+    cardHeight: 96,
     duration: null,
   });
 

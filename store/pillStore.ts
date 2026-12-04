@@ -41,7 +41,7 @@ export interface PillRequest {
   stationCode?: string; // e.g. 'OXC', 'VIC', 'KXX' for boarding badges
   shortLine?: string; // e.g. 'VIC', 'NOR', 'JUB'
   tier?: NotificationTier; // 'compact' (70) | 'standard' (84) | 'expanded' (96)
-  cardHeight?: number; // explicit height override (e.g. 112/126 for 2-row permission primers)
+  cardHeight?: number; // explicit height override (e.g. 96 for permission primers)
   actionLabel?: string; // e.g. 'Tap to Reroute' | 'Allow Location'
   onAction?: () => void; // Explicit action callback
   beamAccent?: string;

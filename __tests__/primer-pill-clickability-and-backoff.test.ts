@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-require-imports -- Jest module spies need lazy requires */
 import fs from 'fs';
 import path from 'path';
-import { AppState, Linking, type AppStateStatus } from 'react-native';
+import { Alert, AppState, Linking, type AppStateStatus } from 'react-native';
 import { renderHook } from '@testing-library/react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
@@ -20,6 +20,7 @@ import {
 } from '../hooks/usePrimerPill';
 
 jest.mock('expo-location', () => ({
+  hasServicesEnabledAsync: jest.fn().mockResolvedValue(true),
   getForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted', canAskAgain: true }),
   requestForegroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'granted', canAskAgain: true }),
   getBackgroundPermissionsAsync: jest.fn().mockResolvedValue({ status: 'undetermined', canAskAgain: true }),
@@ -42,6 +43,7 @@ const HOUR_MS = 60 * 60 * 1000;
 describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
   beforeEach(() => {
     jest.restoreAllMocks();
+    (Location.hasServicesEnabledAsync as jest.Mock).mockResolvedValue(true);
     _resetForegroundClock();
     usePillStore.getState().clearPill();
     usePillStore.setState({ primerLastShown: null });
@@ -141,7 +143,7 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       expect(disruptionBlock).toContain('onAction');
       expect(disruptionBlock).toContain('onPress');
       expect(disruptionBlock).toContain('requestPermission');
-      expect(disruptionBlock).toContain('{ primer: false }');
+      expect(disruptionBlock).toContain('primer: false');
       expect(disruptionBlock).toContain('PRIMER_PILL_COPY');
       expect(disruptionBlock).toContain('PRIMER_PILL_HEIGHT');
       expect(disruptionBlock).toContain('isPrimerSettingsOnly');
@@ -151,7 +153,7 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       expect(trackingBlock).toContain('onAction');
       expect(trackingBlock).toContain('onPress');
       expect(trackingBlock).toContain('requestPermission');
-      expect(trackingBlock).toContain('{ primer: false }');
+      expect(trackingBlock).toContain('primer: false');
       expect(trackingBlock).toContain('PRIMER_PILL_COPY');
       expect(trackingBlock).toContain('PRIMER_PILL_HEIGHT');
       expect(trackingBlock).toContain('isPrimerSettingsOnly');
@@ -517,7 +519,7 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       evaluate();
       const pill = usePillStore.getState().active;
       expect(pill).not.toBeNull();
-      expect(pill?.actionLabel).toBe('Allow Notifications');
+      expect(pill?.actionLabel).toBe('Turn on');
 
       pill?.onAction?.();
       await new Promise((r) => setTimeout(r, 0));
@@ -544,7 +546,7 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
 
       evaluate();
       const blockedPill = usePillStore.getState().active;
-      expect(blockedPill?.actionLabel).toBe('Open Settings');
+      expect(blockedPill?.actionLabel).toBe('Enable Notifications');
       blockedPill?.onPress?.();
       await new Promise((r) => setTimeout(r, 0));
 
@@ -859,7 +861,155 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
       const { evaluate } = require('../hooks/usePrimerPill');
       evaluate();
       expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
-      expect(usePillStore.getState().active?.actionLabel).toBe('Open Settings');
+      expect(usePillStore.getState().active?.actionLabel).toBe('Enable Location');
+    });
+
+    it('heals stale denied/osBlocked when live iOS reports foreground location or notifications undetermined (missing Settings rows)', async () => {
+      const { refreshPermissionStateFromOs, isPrimerSettingsOnly } = require('../store/permissionOrchestrator');
+      const { evaluate } = require('../hooks/usePrimerPill');
+
+      // Simulate stale poisoned MMKV state while OS has never prompted Location or Notifications
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'denied', lastAskedAt: Date.now() - DAY_MS, askCount: 1, osBlocked: true },
+          notifications: { decision: 'denied', lastAskedAt: Date.now() - DAY_MS, askCount: 1, osBlocked: true },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        } as any,
+      });
+
+      // Even before async OS refresh finishes, never route locationAlways to Settings when WhenInUse was never asked
+      expect(isPrimerSettingsOnly('locationAlways')).toBe(false);
+
+      (Location.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Location.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+
+      await refreshPermissionStateFromOs();
+
+      const perms = usePermissionOrchestrator.getState().permissions as any;
+      expect(perms.locationWhenInUse.decision).toBe('not_asked');
+      expect(perms.locationWhenInUse.osBlocked).not.toBe(true);
+      expect(perms.locationAlways.decision).toBe('not_asked');
+      expect(perms.locationAlways.osBlocked).toBe(false);
+      expect(perms.notifications.decision).toBe('not_asked');
+      expect(perms.notifications.osBlocked).toBe(false);
+      expect(isPrimerSettingsOnly('locationAlways')).toBe(false);
+      expect(isPrimerSettingsOnly('notifications')).toBe(false);
+
+      // Notifications not yet granted/undetermined, so test locationAlways directly when notifications is granted
+      usePermissionOrchestrator.setState((s: any) => ({
+        permissions: {
+          ...s.permissions,
+          notifications: { decision: 'granted', lastAskedAt: null, askCount: 1, osBlocked: false },
+        },
+      }));
+      evaluate();
+      expect(usePillStore.getState().active?.id).toBe('primer-locationAlways');
+      expect(usePillStore.getState().active?.actionLabel).toBe('Turn on');
+
+      // Also heal when locationWhenInUse itself had stale denied/osBlocked (e.g. Reset Location & Privacy)
+      usePermissionOrchestrator.setState((s: any) => ({
+        permissions: {
+          ...s.permissions,
+          locationWhenInUse: { decision: 'denied', lastAskedAt: Date.now() - DAY_MS, askCount: 1, osBlocked: true },
+          locationAlways: { decision: 'denied', lastAskedAt: Date.now() - DAY_MS, askCount: 1, osBlocked: true },
+        },
+      }));
+      await refreshPermissionStateFromOs();
+      const healed = usePermissionOrchestrator.getState().permissions as any;
+      expect(healed.locationWhenInUse.decision).toBe('not_asked');
+      expect(healed.locationWhenInUse.osBlocked).toBe(false);
+      expect(healed.locationAlways.decision).toBe('not_asked');
+      expect(healed.locationAlways.osBlocked).toBe(false);
+      expect(isPrimerSettingsOnly('locationAlways')).toBe(false);
+    });
+
+    it('bypasses 7d cooldown and Always re-ask cap when user explicitly taps primer pill CTA (bypassCooldown)', async () => {
+      const { requestPermission } = require('../store/permissionOrchestrator');
+
+      (Location.hasServicesEnabledAsync as jest.Mock).mockResolvedValue(true);
+      (Location.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Location.requestForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'granted', canAskAgain: true });
+      (Location.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Location.requestBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'granted', canAskAgain: true });
+
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'denied', lastAskedAt: Date.now() - 60_000, askCount: 2, osBlocked: true },
+          notifications: { decision: 'denied', lastAskedAt: Date.now() - 60_000, askCount: 1, osBlocked: false },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        } as any,
+      });
+
+      // Automatic background trigger still respects cap & 7d cooldown
+      const autoDecision = await requestPermission('locationAlways', 'tier1_upgrade', { primer: false });
+      expect(autoDecision).toBe('denied');
+      expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+
+      // Explicit user tap via pill CTA bypasses cooldown/cap and invokes OS prompt
+      const tapDecision = await requestPermission('locationAlways', 'primer_pill', {
+        primer: false,
+        bypassCooldown: true,
+      });
+      expect(tapDecision).toBe('granted');
+      expect(Location.requestForegroundPermissionsAsync).toHaveBeenCalledTimes(1);
+    });
+
+    it('alerts for disabled iOS Location Services and opens Settings when OS is already blocked before prompt', async () => {
+      const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+      const openSettingsSpy = jest.spyOn(Linking, 'openSettings').mockResolvedValue();
+      openSettingsSpy.mockClear();
+      const { evaluate } = require('../hooks/usePrimerPill');
+
+      // Case 1: Global iOS Location Services OFF -> never call requestForegroundPermissionsAsync, show actionable alert
+      (Location.hasServicesEnabledAsync as jest.Mock).mockResolvedValue(false);
+      (Location.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Location.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'undetermined', canAskAgain: true });
+      (Location.requestForegroundPermissionsAsync as jest.Mock).mockClear();
+
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          notifications: { decision: 'granted', lastAskedAt: null, askCount: 1 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      evaluate();
+      const locPill = usePillStore.getState().active;
+      expect(locPill?.id).toBe('primer-locationAlways');
+      locPill?.onAction?.();
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(Location.requestForegroundPermissionsAsync).not.toHaveBeenCalled();
+      expect(alertSpy).toHaveBeenCalledTimes(1);
+
+      // Case 2: Notifications already OS-blocked before prompt (e.g. canAskAgain: false discovered at tap time) -> opens Settings
+      usePillStore.getState().clearPill();
+      usePillStore.setState({ primerLastShown: null });
+      (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({ status: 'denied', canAskAgain: false });
+      (Notifications.requestPermissionsAsync as jest.Mock).mockClear();
+
+      usePermissionOrchestrator.setState({
+        permissions: {
+          locationWhenInUse: { decision: 'granted', lastAskedAt: null, askCount: 1 },
+          locationAlways: { decision: 'granted', lastAskedAt: null, askCount: 1 },
+          notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+          calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0 },
+        },
+      });
+
+      evaluate();
+      const notifPill = usePillStore.getState().active;
+      expect(notifPill?.id).toBe('primer-notifications');
+      notifPill?.onAction?.();
+      await new Promise((r) => setTimeout(r, 0));
+
+      expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
+      expect(openSettingsSpy).toHaveBeenCalledTimes(1);
     });
 
     it('updates lastAskedAt and increments askCount whenever osPrompt runs even if decision stays denied', async () => {
@@ -905,8 +1055,8 @@ describe('Primer Pill Clickability, Persistence & Smart Trigger', () => {
         cardHeight: 96,
         shortLine: 'ALERTS',
         title: 'Let me watch your station for you.',
-        message: 'Trains on Lock Screen near your station.',
-        actionLabel: 'Allow Location',
+        message: 'Trains take over Lock Screen near your station.',
+        actionLabel: 'Turn on',
         accent: '#38BDF8',
         durationMs: null,
       });

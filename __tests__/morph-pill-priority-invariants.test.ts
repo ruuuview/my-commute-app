@@ -106,7 +106,7 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
   it('enforces showMorphPill API works exclusively for permissions (location and notifications) using PRIMER_PILL_COPY', () => {
     expect(PRIMER_PILL_COPY.locationAlways.title).toBe('Let me watch your station for you.');
     expect(PRIMER_PILL_COPY.locationAlways.message).toBe(
-      'Trains on Lock Screen near your station.'
+      'Trains take over Lock Screen near your station.'
     );
     expect(PRIMER_PILL_COPY.notifications.title).toBe('Tube delayed? Stay in bed longer.');
     expect(PRIMER_PILL_COPY.notifications.message).toBe(
@@ -122,13 +122,13 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
     expect(locPill?.kind).toBe('primer');
     expect(locPill?.id).toBe('primer-locationAlways');
     expect(locPill?.title).toBe('Let me watch your station for you.');
-    expect(locPill?.message).toBe('Trains on Lock Screen near your station.');
-    expect(locPill?.actionLabel).toBe('Allow Location');
+    expect(locPill?.message).toBe('Trains take over Lock Screen near your station.');
+    expect(locPill?.actionLabel).toBe('Turn on');
     expect(locPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.locationAlways);
 
     // Same-ID in-place refresh when OS state flips to denied/blocked
     showMorphPill('location', { isDenied: true });
-    expect(usePillStore.getState().active?.actionLabel).toBe('Open Settings');
+    expect(usePillStore.getState().active?.actionLabel).toBe('Enable Location');
 
     usePillStore.getState().clearPill();
 
@@ -140,11 +140,11 @@ describe('Morph Pill Priority & Preemption Invariants', () => {
     expect(notifPill?.message).toBe(
       'Live delay notifications for your lines',
     );
-    expect(notifPill?.actionLabel).toBe('Allow Notifications');
+    expect(notifPill?.actionLabel).toBe('Turn on');
     expect(notifPill?.cardHeight).toBe(PRIMER_PILL_HEIGHT.notifications);
 
     showMorphPill('notifications', { isDenied: true });
-    expect(usePillStore.getState().active?.actionLabel).toBe('Open Settings');
+    expect(usePillStore.getState().active?.actionLabel).toBe('Enable Notifications');
   });
 
   it('tracks primer presentation counter and caps at 2 presentations', () => {

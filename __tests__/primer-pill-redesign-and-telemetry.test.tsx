@@ -101,29 +101,29 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
       {
         primerKey: 'locationAlways' as const,
         emoji: '📍',
-        actionLabel: 'Allow Location',
-        expectedCta: 'Allow Location →',
+        actionLabel: 'Turn on',
+        expectedCta: 'Turn on',
       },
       {
         primerKey: 'locationAlways' as const,
         emoji: '📍',
-        actionLabel: 'Open Settings',
-        expectedCta: 'Open Settings →',
+        actionLabel: 'Enable Location',
+        expectedCta: 'Enable Location',
       },
       {
         primerKey: 'notifications' as const,
         emoji: '🔔',
-        actionLabel: 'Allow Notifications',
-        expectedCta: 'Allow Notifications →',
+        actionLabel: 'Turn on',
+        expectedCta: 'Turn on',
       },
       {
         primerKey: 'notifications' as const,
         emoji: '🔔',
-        actionLabel: 'Open Settings',
-        expectedCta: 'Open Settings →',
+        actionLabel: 'Enable Notifications',
+        expectedCta: 'Enable Notifications',
       },
     ])(
-      'renders $primerKey ($actionLabel) with 36x36 frosted squircle, emoji icon, single arrow, single-line copy, no grabber, and zero clutter',
+      'renders $primerKey ($actionLabel) with 32x32 frosted squircle, emoji icon, full-width CTA without arrow, single-line copy, no grabber, and zero clutter',
       async ({ primerKey, emoji, actionLabel, expectedCta }) => {
         const copy = PRIMER_PILL_COPY[primerKey];
         const screen = await render(
@@ -156,52 +156,48 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         expect(titleNode.props.adjustsFontSizeToFit).toBeUndefined();
         expect(titleNode.props.minimumFontScale).toBeUndefined();
 
-        // 36x36 frosted glass squircle + 20pt native Apple emoji
+        // 32x32 frosted glass squircle + 18pt native Apple emoji
         const squircle = screen.getByTestId('primer-squircle');
         const squircleStyle = flattenStyles(squircle.props.style);
-        expect(squircleStyle.width).toBe(36);
-        expect(squircleStyle.height).toBe(36);
+        expect(squircleStyle.width).toBe(32);
+        expect(squircleStyle.height).toBe(32);
         expect(squircleStyle.backgroundColor).toBe('rgba(255, 255, 255, 0.12)');
         expect(squircleStyle.borderColor).toBe('rgba(255, 255, 255, 0.28)');
 
         const emojiNode = screen.getByTestId('primer-emoji');
         const emojiStyle = flattenStyles(emojiNode.props.style);
         expect(emojiNode.props.children).toBe(emoji);
-        expect(emojiStyle.fontSize).toBe(20);
+        expect(emojiStyle.fontSize).toBe(18);
         expect(emojiStyle.includeFontPadding).toBe(false);
 
         const subtitleStyle = flattenStyles(subtitleNode.props.style);
         expect(subtitleStyle.color).toBe('rgba(255, 255, 255, 0.92)');
-        expect(subtitleStyle.fontSize).toBe(13);
-        expect(subtitleStyle.lineHeight).toBe(18);
+        expect(subtitleStyle.fontSize).toBe(12);
+        expect(subtitleStyle.lineHeight).toBe(16);
 
-        // Compact specular white bottom-right CTA (non-Pressable View inside card GestureDetector)
+        // Symmetrical full-width specular white CTA (non-Pressable View inside card GestureDetector)
         const cta = screen.getByTestId('primer-cta');
         const ctaStyle = flattenStyles(cta.props.style);
         const ctaTextStyle = flattenStyles(screen.getByText(expectedCta).props.style);
         expect(cta.type).toBe('View');
-        expect(ctaStyle.alignSelf).toBe('flex-end');
-        expect(ctaStyle.width).toBeUndefined();
+        expect(ctaStyle.width).toBe('100%');
         expect(ctaStyle.height).toBe(28);
         expect(ctaStyle.borderRadius).toBe(14);
         expect(ctaStyle.backgroundColor).toBe('rgba(255, 255, 255, 0.92)');
         expect(ctaStyle.backgroundColor).not.toBe('#38BDF8');
         expect(ctaTextStyle.color).toBe('#07103a');
 
-        // No grabber: the 96pt capsule drops the 32x3 affordance entirely.
+        // No grabber and no navigation arrow
         expect(screen.queryByTestId('primer-grabber')).toBeNull();
-
-        // Zero legacy primerDot, zero "Not now", zero close "×"
         const treeJson = JSON.stringify(screen.toJSON());
         expect(screen.queryByTestId('primer-dot')).toBeNull();
         expect(treeJson).not.toContain('Not now');
         expect(treeJson).not.toContain('×');
-        // Never duplicate arrows
-        expect(treeJson).not.toContain('→ →');
+        expect(treeJson).not.toContain('→');
       },
     );
 
-    it('renders only a single → arrow even if actionLabel already ends with →', async () => {
+    it('strips any trailing → arrow passed via actionLabel', async () => {
       const screen = await render(
         <PillContent
           title={PRIMER_PILL_COPY.locationAlways.title}
@@ -209,12 +205,12 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           accent="#38BDF8"
           tier="standard"
           shortLine="ALERTS"
-          actionLabel="Open Settings →"
+          actionLabel="Enable Location →"
           primerKey="locationAlways"
         />,
       );
-      expect(screen.getByText('Open Settings →')).toBeTruthy();
-      expect(JSON.stringify(screen.toJSON())).not.toContain('→ →');
+      expect(screen.getByText('Enable Location')).toBeTruthy();
+      expect(JSON.stringify(screen.toJSON())).not.toContain('→');
     });
   });
 
@@ -271,7 +267,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           id: 'primer-notifications',
           title: PRIMER_PILL_COPY.notifications.title,
           message: PRIMER_PILL_COPY.notifications.message,
-          actionLabel: 'Allow Notifications',
+          actionLabel: 'Turn on',
           onPress: jest.fn(),
         },
         drop: makeSharedVal(1),
@@ -328,7 +324,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
       expect(screen.queryByTestId('morph-pill-blur-view')).toBeNull();
 
       const tree = JSON.stringify(screen.toJSON());
-      expect(tree).toContain('Allow Notifications');
+      expect(tree).toContain('Turn on');
       expect(tree).toContain('swipe up to dismiss');
       expect(tree).not.toContain('tintOverlay');
     });
@@ -416,25 +412,25 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
           id: 'primer-locationAlways',
           title: PRIMER_PILL_COPY.locationAlways.title,
           message: PRIMER_PILL_COPY.locationAlways.message,
-          actionLabel: 'Allow Location',
+          actionLabel: 'Turn on',
           cardHeight: 96,
           duration: null,
         });
       });
-      expect(result.current.notification?.actionLabel).toBe('Allow Location');
+      expect(result.current.notification?.actionLabel).toBe('Turn on');
 
       await act(async () => {
         result.current.trigger({
           id: 'primer-locationAlways',
           title: PRIMER_PILL_COPY.locationAlways.title,
           message: PRIMER_PILL_COPY.locationAlways.message,
-          actionLabel: 'Open Settings',
+          actionLabel: 'Enable Location',
           cardHeight: 96,
           duration: null,
         });
       });
 
-      expect(result.current.notification?.actionLabel).toBe('Open Settings');
+      expect(result.current.notification?.actionLabel).toBe('Enable Location');
       expect(result.current.isVisible).toBe(true);
       expect(onDismiss).not.toHaveBeenCalled();
     });

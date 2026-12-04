@@ -49,10 +49,9 @@ export function PillContent({
       ? 'locationAlways'
       : 'notifications');
   const primerEmoji = resolvedPrimerKey === 'locationAlways' ? '📍' : '🔔';
-  const rawCtaLabel = (
+  const primerCtaText = (
     actionLabel ?? PRIMER_PILL_COPY[resolvedPrimerKey].actionLabel
   ).replace(/\s*→\s*$/, '');
-  const primerCtaText = `${rawCtaLabel} →`;
 
   useEffect(() => {
     const fullAnnounce = actionLabel
@@ -97,13 +96,13 @@ export function PillContent({
         isPrimer && styles.primerPill,
       ]}
       accessibilityRole="alert"
-      accessibilityLabel={`${title}. ${message}${actionLabel ? `. ${actionLabel}` : ''}`}
+      accessibilityLabel={`${title}. ${message}${actionLabel ? `. ${isPrimer ? primerCtaText : actionLabel}` : ''}`}
     >
       {isPrimer ? (
         <>
-          {/* Primer single-column layout (96pt):
-              Row 1: 36x36 frosted emoji squircle + aligned title/subtitle column.
-              Row 2: bottom-right 28pt capsule CTA.
+          {/* Primer symmetrical 2-row layout (96pt):
+              Row 1: 32x32 frosted emoji squircle + full-column title/subtitle (277pt at 375w).
+              Row 2: full-width 28pt white capsule CTA without navigation arrow.
               Whole pill surface remains the >44pt touch target via GestureDetector. */}
           <View style={styles.primerRow1}>
             <View testID="primer-squircle" style={styles.primerSquircle}>
@@ -274,26 +273,24 @@ const styles = StyleSheet.create({
   // the LiquidGlassRim. Applied after the tier styles so it wins. The glass
   // itself stays untouched — transparent, no fills, no scrims.
   primerPill: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 8,
+    paddingHorizontal: 12,
+    paddingTop: 9,
+    paddingBottom: 10,
     height: '100%',
-    // 40pt text row (20pt title line box at 14.5pt + 2pt gap + 18pt subtitle
-    // line) is taller than the 36pt squircle, so the row wins:
-    // 8 + 40 + 8 + 28 + 8 = 92pt inside 96pt. The 4pt surplus absorbs
-    // Dynamic Type growth before the footer margin compresses.
+    // ~37pt text row (19pt title at 14pt + 2pt gap + 16pt sub at 12pt) + 9pt
+    // marginTop + 28pt CTA + 19pt top/bottom padding = 93pt inside 96pt.
     justifyContent: 'center',
   },
   primerRow1: {
     flexDirection: 'row',
     alignItems: 'center',
     width: '100%',
-    gap: 12,
+    gap: 10,
   },
   primerSquircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 32,
+    height: 32,
+    borderRadius: 9,
     borderCurve: 'continuous',
     backgroundColor: 'rgba(255, 255, 255, 0.12)',
     borderWidth: 1,
@@ -304,7 +301,7 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   primerEmoji: {
-    fontSize: 20,
+    fontSize: 18,
     textAlign: 'center',
     includeFontPadding: false,
     overflow: 'visible',
@@ -315,23 +312,23 @@ const styles = StyleSheet.create({
   },
   primerTitle: {
     fontFamily: 'SpaceGrotesk_700Bold',
-    fontSize: 14.5,
+    fontSize: 14,
     color: '#FFFFFF',
     letterSpacing: -0.2,
   },
   primerSubtitle: {
     fontFamily: 'SpaceGrotesk_500Medium',
-    fontSize: 13,
+    fontSize: 12,
     color: 'rgba(255, 255, 255, 0.92)',
-    lineHeight: 18,
+    lineHeight: 16,
   },
   primerFooter: {
     width: '100%',
     gap: 0,
-    marginTop: 8,
+    marginTop: 9,
   },
   primerCta: {
-    alignSelf: 'flex-end',
+    width: '100%',
     height: 28,
     borderRadius: 14,
     borderCurve: 'continuous',

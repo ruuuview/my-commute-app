@@ -21,7 +21,7 @@
 import { create } from 'zustand';
 import { persist, createJSONStorage, StateStorage } from 'zustand/middleware';
 import { createMMKV } from 'react-native-mmkv';
-import { AppState } from 'react-native';
+import { Alert, AppState, Linking } from 'react-native';
 import * as Location from 'expo-location';
 import * as Notifications from 'expo-notifications';
 import { track } from '../services/analyticsService';
@@ -216,6 +216,9 @@ export function getPermissionEntry(key: PermissionKey): PermissionEntry {
 export function isPrimerSettingsOnly(key: PermissionKey): boolean {
   const entry = getPermissionEntry(key);
   if (entry.decision === 'granted') return false;
+  if (key === 'locationAlways' && getPermissionEntry('locationWhenInUse').decision === 'not_asked') {
+    return false;
+  }
   if (entry.osBlocked === true) return true;
   return key === 'locationAlways' && entry.decision === 'denied';
 }
@@ -263,11 +266,59 @@ export function subscribePrimer(listener: PrimerListener): () => void {
   return () => primerListeners.delete(listener);
 }
 
+export type OsBlockedReason = 'services_disabled' | 'already_blocked';
+
+export interface RequestPermissionOptions {
+  primer?: boolean;
+  bypassCooldown?: boolean;
+  copy?: { title: string; body: string; button: string };
+  onOsBlockedBeforePrompt?: (reason: OsBlockedReason) => void;
+}
+
+export function handleBlockedPrimerBeforePrompt(reason: OsBlockedReason): void {
+  if (reason === 'services_disabled') {
+    Alert.alert(
+      'Location Services Off',
+      'Turn on Location Services in Settings > Privacy & Security > Location Services so My Commute can detect your station.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Open Settings', onPress: () => void Linking.openSettings().catch(() => {}) },
+      ]
+    );
+    return;
+  }
+  void Linking.openSettings().catch(() => {});
+}
+
+function isNotificationPermissionGranted(res: any): boolean {
+  return Boolean(
+    res?.granted ||
+    res?.status === 'granted' ||
+    (res?.ios && (res.ios.status === 2 || res.ios.status === 3 || res.ios.allowsAlert))
+  );
+}
+
 // ── The ONE entry point for every permission ask ────────────────────
 
-async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlocked: boolean }> {
+async function osPrompt(
+  key: PermissionKey
+): Promise<{ granted: boolean; osBlocked: boolean; blockedReason?: OsBlockedReason }> {
   switch (key) {
     case 'locationWhenInUse': {
+      if (typeof Location.hasServicesEnabledAsync === 'function') {
+        const servicesEnabled = await Location.hasServicesEnabledAsync();
+        if (servicesEnabled === false) {
+          return { granted: false, osBlocked: true, blockedReason: 'services_disabled' };
+        }
+      }
+      const pre = await Location.getForegroundPermissionsAsync();
+      const preGranted = Boolean(pre?.granted || pre?.status === 'granted');
+      if (preGranted) {
+        return { granted: true, osBlocked: false };
+      }
+      if (pre?.status === 'denied' || pre?.canAskAgain === false) {
+        return { granted: false, osBlocked: true, blockedReason: 'already_blocked' };
+      }
       const fg = await Location.requestForegroundPermissionsAsync();
       const granted = Boolean(fg?.granted || fg?.status === 'granted');
       return {
@@ -276,11 +327,20 @@ async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlock
       };
     }
     case 'locationAlways': {
+      if (typeof Location.hasServicesEnabledAsync === 'function') {
+        const servicesEnabled = await Location.hasServicesEnabledAsync();
+        if (servicesEnabled === false) {
+          return { granted: false, osBlocked: true, blockedReason: 'services_disabled' };
+        }
+      }
       // 2-step progressive authorization: ensure While-Using (foreground) is
       // granted first before prompting the native background (Always) dialog.
       let fg = await Location.getForegroundPermissionsAsync();
       let fgGranted = Boolean(fg?.granted || fg?.status === 'granted');
       if (!fgGranted) {
+        if (fg?.status === 'denied' || fg?.canAskAgain === false) {
+          return { granted: false, osBlocked: true, blockedReason: 'already_blocked' };
+        }
         fg = await Location.requestForegroundPermissionsAsync();
         fgGranted = Boolean(fg?.granted || fg?.status === 'granted');
         if (!fgGranted) {
@@ -288,6 +348,15 @@ async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlock
             granted: false,
             osBlocked: fg?.canAskAgain === false || fg?.status === 'denied',
           };
+        }
+      }
+      if (typeof Location.getBackgroundPermissionsAsync === 'function') {
+        const bgPre = await Location.getBackgroundPermissionsAsync();
+        if (bgPre?.granted || bgPre?.status === 'granted') {
+          return { granted: true, osBlocked: false };
+        }
+        if (bgPre?.status === 'denied' || bgPre?.canAskAgain === false) {
+          return { granted: false, osBlocked: true, blockedReason: 'already_blocked' };
         }
       }
       const bg = await Location.requestBackgroundPermissionsAsync();
@@ -298,14 +367,19 @@ async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlock
       };
     }
     case 'notifications': {
+      if (typeof Notifications.getPermissionsAsync === 'function') {
+        const pre = await Notifications.getPermissionsAsync();
+        if (isNotificationPermissionGranted(pre)) {
+          return { granted: true, osBlocked: false };
+        }
+        if (pre?.status === 'denied' || pre?.canAskAgain === false) {
+          return { granted: false, osBlocked: true, blockedReason: 'already_blocked' };
+        }
+      }
       const res = await Notifications.requestPermissionsAsync({
         ios: { allowAlert: true, allowBadge: true, allowSound: true },
       });
-      const granted = Boolean(
-        res?.granted ||
-        res?.status === 'granted' ||
-        (res?.ios && (res.ios.status === 2 || res.ios.status === 3 || res.ios.allowsAlert))
-      );
+      const granted = isNotificationPermissionGranted(res);
       return {
         granted,
         osBlocked: !granted && res?.canAskAgain === false,
@@ -337,15 +411,16 @@ async function osPrompt(key: PermissionKey): Promise<{ granted: boolean; osBlock
 export async function requestPermission(
   key: PermissionKey,
   trigger: string,
-  opts?: { primer?: boolean; copy?: { title: string; body: string; button: string } }
+  opts?: RequestPermissionOptions
 ): Promise<PermissionDecision> {
   const entry = getPermissionEntry(key);
 
   // Short-circuit granted.
   if (entry.decision === 'granted') return 'granted';
 
-  // Denied: lifetime cap for Always, 7-day cooldown for all keys.
-  if (entry.decision === 'denied') {
+  // Denied: lifetime cap for Always, 7-day cooldown for automatic triggers.
+  // Explicit user CTA taps pass bypassCooldown so the button never becomes inert.
+  if (entry.decision === 'denied' && !opts?.bypassCooldown) {
     if (key === 'locationAlways' && entry.askCount >= MAX_ALWAYS_REASKS) {
       return 'denied'; // silent degrade — caller shows the settings nudge, never a dialog
     }
@@ -377,12 +452,15 @@ export async function requestPermission(
       }
     }
 
-    const { granted, osBlocked } = await osPrompt(key);
+    const { granted, osBlocked, blockedReason } = await osPrompt(key);
     const decision: PermissionDecision = granted ? 'granted' : 'denied';
     usePermissionOrchestrator
       .getState()
       .recordDecision(key, decision, { osBlocked, fromPrompt: true });
     track(granted ? 'permission_granted' : 'permission_denied', { key });
+    if (blockedReason) {
+      opts?.onOsBlockedBeforePrompt?.(blockedReason);
+    }
     return decision;
   } finally {
     dialogInFlight = false;
@@ -397,6 +475,12 @@ export async function requestPermission(
  */
 export function notifyTier1GeofenceHit(): number {
   return usePermissionOrchestrator.getState().recordTier1Hit();
+}
+
+/** Returns true when a persisted entry reflects an OS decision or block that cannot hold while OS status is undetermined. */
+export function shouldResetUndeterminedEntry(entry?: PermissionEntry): boolean {
+  if (!entry) return false;
+  return entry.decision === 'granted' || entry.decision === 'denied' || entry.osBlocked === true;
 }
 
 /**
@@ -416,34 +500,31 @@ export async function refreshPermissionStateFromOs(): Promise<void> {
       store.recordDecision('locationWhenInUse', 'denied', {
         osBlocked: locFg?.canAskAgain === false || locFg?.status === 'denied',
       });
-    } else if (getPermissionEntry('locationWhenInUse').decision === 'granted') {
+    } else if (shouldResetUndeterminedEntry(getPermissionEntry('locationWhenInUse'))) {
       store.recordDecision('locationWhenInUse', 'not_asked', { osBlocked: false });
     }
 
     const locBg = await Location.getBackgroundPermissionsAsync();
     const isLocBgGranted = Boolean(locBg?.granted || locBg?.status === 'granted');
     const isLocBgDenied = !isLocBgGranted && (locBg?.status === 'denied' || locBg?.canAskAgain === false);
+    const locBgEntry = getPermissionEntry('locationAlways');
     if (isLocBgGranted) {
       store.recordDecision('locationAlways', 'granted', { osBlocked: false });
     } else if (isLocBgDenied || isLocFgDenied) {
       store.recordDecision('locationAlways', 'denied', { osBlocked: true });
-    } else if (getPermissionEntry('locationAlways').decision === 'granted') {
+    } else if (!isLocFgGranted ? shouldResetUndeterminedEntry(locBgEntry) : locBgEntry.decision === 'granted') {
       store.recordDecision('locationAlways', 'not_asked', { osBlocked: false });
     }
 
     const notif = await Notifications.getPermissionsAsync();
-    const isNotifGranted = Boolean(
-      notif?.granted ||
-      notif?.status === 'granted' ||
-      (notif?.ios && (notif.ios.status === 2 || notif.ios.status === 3 || notif.ios.allowsAlert))
-    );
+    const isNotifGranted = isNotificationPermissionGranted(notif);
     if (isNotifGranted) {
       store.recordDecision('notifications', 'granted', { osBlocked: false });
     } else if (notif?.status === 'denied' || notif?.canAskAgain === false) {
       store.recordDecision('notifications', 'denied', {
         osBlocked: notif?.canAskAgain === false,
       });
-    } else if (getPermissionEntry('notifications').decision === 'granted') {
+    } else if (shouldResetUndeterminedEntry(getPermissionEntry('notifications'))) {
       store.recordDecision('notifications', 'not_asked', { osBlocked: false });
     }
   } catch (err) {

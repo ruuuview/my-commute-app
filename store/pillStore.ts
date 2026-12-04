@@ -69,15 +69,15 @@ export const PRIMER_PILL_HEIGHT = {
 export const PRIMER_PILL_COPY = {
   locationAlways: {
     title: 'Let me watch your station for you.',
-    message: 'Trains on Lock Screen near your station.',
-    actionLabel: 'Allow Location',
-    deniedActionLabel: 'Open Settings',
+    message: 'Trains take over Lock Screen near your station.',
+    actionLabel: 'Turn on',
+    deniedActionLabel: 'Enable Location',
   },
   notifications: {
     title: 'Tube delayed? Stay in bed longer.',
     message: 'Live delay notifications for your lines',
-    actionLabel: 'Allow Notifications',
-    deniedActionLabel: 'Open Settings',
+    actionLabel: 'Turn on',
+    deniedActionLabel: 'Enable Notifications',
   },
 } as const;
 

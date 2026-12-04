@@ -33,6 +33,7 @@ import { track } from '../services/analyticsService';
 import {
   getPermissionEntry,
   getPrimerRequest,
+  handleBlockedPrimerBeforePrompt,
   isPrimerSettingsOnly,
   refreshPermissionStateFromOs,
   requestPermission,
@@ -349,7 +350,11 @@ export function evaluate(): void {
         return;
       }
       if (getPrimerRequest() !== null) return;
-      void requestPermission(key, PILL_TRIGGER, { primer: false });
+      void requestPermission(key, PILL_TRIGGER, {
+        primer: false,
+        bypassCooldown: true,
+        onOsBlockedBeforePrompt: handleBlockedPrimerBeforePrompt,
+      });
     };
 
     showMorphPill(reason, {

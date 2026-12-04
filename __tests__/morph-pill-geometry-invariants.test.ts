@@ -66,19 +66,19 @@ describe('Morph Pill Geometry & Ramp Invariants', () => {
     it('locks single-line witty primer copy inside the measured 375pt text column', () => {
       expect(PRIMER_PILL_COPY.locationAlways.title).toBe('Let me watch your station for you.');
       expect(PRIMER_PILL_COPY.locationAlways.message).toBe(
-        'Trains on Lock Screen near your station.'
+        'Trains take over Lock Screen near your station.'
       );
       expect(PRIMER_PILL_COPY.notifications.title).toBe('Tube delayed? Stay in bed longer.');
       expect(PRIMER_PILL_COPY.notifications.message).toBe(
         'Live delay notifications for your lines'
       );
-      // Width budget: a 375pt viewport gives the text column 263pt
-      // (343pt card - 32pt pill padding - 36pt squircle - 12pt gap).
-      // SpaceGrotesk measures 252.2pt for 40 chars at 13pt, so 40 chars is the
-      // hard ceiling that still renders at full size with no auto-shrink.
+      // Width budget: a 375pt viewport gives the text column 277pt
+      // (343pt card - 24pt pill padding - 32pt squircle - 10pt gap).
+      // SpaceGrotesk measures 272.0pt for 47 chars at 12pt, so 47 chars fits
+      // inside 277pt at full size with no auto-shrink.
       for (const copy of Object.values(PRIMER_PILL_COPY)) {
         expect(copy.title.length).toBeLessThanOrEqual(34);
-        expect(copy.message.length).toBeLessThanOrEqual(40);
+        expect(copy.message.length).toBeLessThanOrEqual(47);
         expect(copy.title).not.toContain('\n');
         expect(copy.message).not.toContain('\n');
       }

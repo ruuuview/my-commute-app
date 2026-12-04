@@ -33,8 +33,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { PRIMER_PILL_COPY, PRIMER_PILL_HEIGHT, usePillStore } from '../store/pillStore';
 import {
+  handleBlockedPrimerBeforePrompt,
   isPrimerSettingsOnly,
   requestPermission,
+  shouldResetUndeterminedEntry,
   usePermissionOrchestrator,
 } from '../store/permissionOrchestrator';
 import { syncGeofencesAsync } from '../services/backgroundTask';
@@ -179,7 +181,11 @@ export default function SettingsScreen() {
         void Linking.openSettings().catch(() => {});
         return;
       }
-      void requestPermission('notifications', 'settings_test_primer', { primer: false });
+      void requestPermission('notifications', 'settings_test_primer', {
+        primer: false,
+        bypassCooldown: true,
+        onOsBlockedBeforePrompt: handleBlockedPrimerBeforePrompt,
+      });
     };
     usePillStore.getState().requestPill({
       id: `test-primer-notifications-${Date.now()}`,
@@ -208,7 +214,11 @@ export default function SettingsScreen() {
         void Linking.openSettings().catch(() => {});
         return;
       }
-      void requestPermission('locationAlways', 'settings_test_primer', { primer: false });
+      void requestPermission('locationAlways', 'settings_test_primer', {
+        primer: false,
+        bypassCooldown: true,
+        onOsBlockedBeforePrompt: handleBlockedPrimerBeforePrompt,
+      });
     };
     usePillStore.getState().requestPill({
       id: `test-primer-locationAlways-${Date.now()}`,
@@ -277,6 +287,21 @@ export default function SettingsScreen() {
         usePermissionOrchestrator.getState().recordDecision('notifications', 'denied', {
           osBlocked: notif.canAskAgain === false,
         });
+      } else if (shouldResetUndeterminedEntry(usePermissionOrchestrator.getState().permissions.notifications)) {
+        usePermissionOrchestrator.getState().recordDecision('notifications', 'not_asked', { osBlocked: false });
+      }
+
+      const locFg = await ExpoLocation.getForegroundPermissionsAsync();
+      const isLocFgGranted = Boolean(locFg.granted || locFg.status === 'granted');
+      const isLocFgDenied = !isLocFgGranted && (locFg.status === 'denied' || locFg.canAskAgain === false);
+      if (isLocFgGranted) {
+        usePermissionOrchestrator.getState().recordDecision('locationWhenInUse', 'granted', { osBlocked: false });
+      } else if (isLocFgDenied) {
+        usePermissionOrchestrator.getState().recordDecision('locationWhenInUse', 'denied', {
+          osBlocked: locFg.canAskAgain === false || locFg.status === 'denied',
+        });
+      } else if (shouldResetUndeterminedEntry(usePermissionOrchestrator.getState().permissions.locationWhenInUse)) {
+        usePermissionOrchestrator.getState().recordDecision('locationWhenInUse', 'not_asked', { osBlocked: false });
       }
 
       const locBg = await ExpoLocation.getBackgroundPermissionsAsync();
@@ -285,9 +310,12 @@ export default function SettingsScreen() {
       if (isLocGranted) {
         usePermissionOrchestrator.getState().recordDecision('locationAlways', 'granted', { osBlocked: false });
       } else {
-        if (locBg.status === 'denied' || locBg.canAskAgain === false) {
+        const locBgEntry = usePermissionOrchestrator.getState().permissions.locationAlways;
+        if (locBg.status === 'denied' || locBg.canAskAgain === false || isLocFgDenied) {
           usePermissionOrchestrator.getState().recordDecision('locationAlways', 'denied', { osBlocked: true });
-        } else if (usePermissionOrchestrator.getState().permissions.locationAlways?.decision === 'granted') {
+        } else if (
+          !isLocFgGranted ? shouldResetUndeterminedEntry(locBgEntry) : locBgEntry?.decision === 'granted'
+        ) {
           usePermissionOrchestrator.getState().recordDecision('locationAlways', 'not_asked', { osBlocked: false });
         }
         setLocationGranted(false);

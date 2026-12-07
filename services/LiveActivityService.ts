@@ -129,6 +129,8 @@ export interface ApproachingEndpointPayload {
 export interface LiveActivityBridgePayload {
   journeyId?: string;
   backendUrl?: string;
+  userId?: string;
+  apiKey?: string;
   originStation?: string;
   destinationStation?: string;
   stationId: string;
@@ -183,6 +185,34 @@ export class LiveActivityService {
   private static readonly WIDGET_RELOAD_DEBOUNCE_MS = 30_000;
   private static lastUpdatePayloadHash = '';
   private static lastUpdateTime = 0;
+  private static cachedDeviceIdentity: { userId: string; apiKey: string } | null = null;
+
+  private static async resolveDeviceIdentity(): Promise<{ userId: string; apiKey: string } | null> {
+    if (this.cachedDeviceIdentity) {
+      return this.cachedDeviceIdentity;
+    }
+    const identity = await ensureDeviceIdentity().catch(() => null);
+    if (identity?.userId && identity?.apiKey) {
+      this.cachedDeviceIdentity = identity;
+      return identity;
+    }
+    return null;
+  }
+
+  private static withAuthBridgeFields(
+    payload: LiveActivityBridgePayload,
+    identity?: { userId: string; apiKey: string } | null
+  ): LiveActivityBridgePayload {
+    const resolved = identity ?? this.cachedDeviceIdentity;
+    if (!resolved?.userId || !resolved?.apiKey) {
+      return payload;
+    }
+    return {
+      ...payload,
+      userId: payload.userId || resolved.userId,
+      apiKey: payload.apiKey || resolved.apiKey,
+    };
+  }
   private static trailingFlushTimer: ReturnType<typeof setTimeout> | null = null;
   private static lastSentTierByLine: Record<string, number> = {};
   private static tokenSubscriptions: { remove: () => void }[] = [];
@@ -316,8 +346,9 @@ export class LiveActivityService {
       console.warn('[LiveActivityService] Error initializing token listeners:', e);
     }
 
-    // Flush any pending tokens on startup
+    // Flush any pending tokens and warm cached device auth identity for Widget/Intent App Group sync
     void this.flushPendingTokenSync();
+    void this.resolveDeviceIdentity();
 
     // Startup race fix with retry backoff: the native bridge starts observing
     // pushToStartTokenUpdates in OnCreate — before this JS listener attaches — so an early
@@ -360,6 +391,9 @@ export class LiveActivityService {
     const queueKey = journeyId ? `${tokenType}:${journeyId}` : tokenType;
     try {
       const { userId, apiKey } = await ensureDeviceIdentity();
+      if (userId && apiKey) {
+        this.cachedDeviceIdentity = { userId, apiKey };
+      }
       const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
         method: 'POST',
         headers: {
@@ -745,7 +779,9 @@ export class LiveActivityService {
     };
 
     try {
-      const activityId = await nativeModule.startCommuteActivity(payload);
+      const identity = await this.resolveDeviceIdentity();
+      const enrichedPayload = this.withAuthBridgeFields(payload, identity);
+      const activityId = await nativeModule.startCommuteActivity(enrichedPayload);
       console.log(`[LiveActivityService] Started line picker activity ${activityId} at ${stationName}`);
       track('shush_session_started', { trigger: 'multi_line_hub', mode: 'shush' });
       return activityId;
@@ -799,7 +835,9 @@ export class LiveActivityService {
     }
 
     try {
-      const activityId = await nativeModule.startCommuteActivity(payload);
+      const identity = await this.resolveDeviceIdentity();
+      const enrichedPayload = this.withAuthBridgeFields(payload, identity);
+      const activityId = await nativeModule.startCommuteActivity(enrichedPayload);
       console.log(`[LiveActivityService] Started activity ${activityId} in ${deliveryMode} mode`);
       track('shush_session_started', { trigger, mode: deliveryMode });
       if (payload.severityTier === 3) {
@@ -825,10 +863,11 @@ export class LiveActivityService {
     if (!nativeModule || typeof nativeModule.updateCommuteActivity !== 'function') {
       return;
     }
-    const payload = this.buildPayload(stationId, lineId, signalStateOverride);
-    if (!payload) {
+    const builtPayload = this.buildPayload(stationId, lineId, signalStateOverride);
+    if (!builtPayload) {
       return;
     }
+    const payload = this.withAuthBridgeFields(builtPayload);
 
     const cleanLineId = lineId.toLowerCase().trim();
     const currentTier = payload.severityTier ?? 0;
@@ -1176,7 +1215,9 @@ export class LiveActivityService {
     };
 
     try {
-      const activityId = await nativeModule.startCommuteActivity(payload);
+      const identity = await this.resolveDeviceIdentity();
+      const enrichedPayload = this.withAuthBridgeFields(payload, identity);
+      const activityId = await nativeModule.startCommuteActivity(enrichedPayload);
       console.log(`[LiveActivityService] Started simulated Northern commute activity ${activityId}`);
       track('shush_session_started', { trigger: 'simulate_northern', mode: 'shush' });
       return activityId;
@@ -1286,6 +1327,7 @@ export class LiveActivityService {
     this.lastUpdatePayloadHash = '';
     this.lastUpdateTime = 0;
     this.lastSentTierByLine = {};
+    this.cachedDeviceIdentity = null;
   }
 
   static _resetTokenListenersForTesting(): void {

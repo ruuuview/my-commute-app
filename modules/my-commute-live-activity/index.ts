@@ -59,6 +59,8 @@ export type LiveActivitySignalState = 'ok' | 'no-signal' | 'meltdown';
 export interface LiveActivityBridgePayload {
   journeyId?: string;
   backendUrl?: string;
+  userId?: string;
+  apiKey?: string;
   originStation?: string;
   destinationStation?: string;
   stationId: string;

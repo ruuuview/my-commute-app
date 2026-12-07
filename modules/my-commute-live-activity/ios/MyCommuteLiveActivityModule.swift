@@ -454,12 +454,25 @@ public class MyCommuteLiveActivityModule: Module {
   }
 
   private func writeMirror(_ payload: [String: Any]) {
-    guard let url = mirrorURL() else { return }
-    if let userDefaults = UserDefaults(suiteName: appGroupId),
-       let backendUrl = payload["backendUrl"] as? String, !backendUrl.isEmpty {
-      userDefaults.set(backendUrl, forKey: "backendApiUrl")
-      userDefaults.synchronize()
+    if let userDefaults = UserDefaults(suiteName: appGroupId) {
+      var updated = false
+      if let backendUrl = payload["backendUrl"] as? String, !backendUrl.isEmpty {
+        userDefaults.set(backendUrl, forKey: "backendApiUrl")
+        updated = true
+      }
+      if let userId = payload["userId"] as? String, !userId.isEmpty {
+        userDefaults.set(userId, forKey: "deviceUserId")
+        updated = true
+      }
+      if let apiKey = payload["apiKey"] as? String, !apiKey.isEmpty {
+        userDefaults.set(apiKey, forKey: "deviceApiKey")
+        updated = true
+      }
+      if updated {
+        userDefaults.synchronize()
+      }
     }
+    guard let url = mirrorURL() else { return }
     let slim: [String: Any] = [
       "stationId": payload["stationId"] ?? "",
       "lineId": payload["lineId"] ?? "",

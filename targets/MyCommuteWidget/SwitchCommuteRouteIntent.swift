@@ -71,11 +71,20 @@ public struct SwitchCommuteRouteIntent: LiveActivityIntent {
     }
 
     // 3. AWAIT network (keeps extension process alive, no unattached tasks)
-    let backendEndpoint = UserDefaults(suiteName: "group.com.mycommute.app")?.string(forKey: "backendApiUrl") ?? "https://api.mycommute.app"
+    let appGroupDefaults = UserDefaults(suiteName: "group.com.mycommute.app")
+    let backendEndpoint = appGroupDefaults?.string(forKey: "backendApiUrl") ?? "https://api.mycommute.app"
+    let deviceUserId = appGroupDefaults?.string(forKey: "deviceUserId")
+    let deviceApiKey = appGroupDefaults?.string(forKey: "deviceApiKey")
     if let url = URL(string: "\(backendEndpoint)/api/sessions/detour") {
       var request = URLRequest(url: url)
       request.httpMethod = "POST"
       request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+      if let deviceUserId, !deviceUserId.isEmpty {
+        request.setValue(deviceUserId, forHTTPHeaderField: "x-user-id")
+      }
+      if let deviceApiKey, !deviceApiKey.isEmpty {
+        request.setValue(deviceApiKey, forHTTPHeaderField: "x-api-key")
+      }
       let payload: [String: Any] = [
         "journeyId": activity.attributes.journeyId,
         "newLineId": newLineId,

@@ -445,8 +445,6 @@ export default function SettingsScreen() {
           title: 'Disruption alerts are blocked',
           subtitle: 'Notifications are turned off for My Commute in iOS Settings',
           actionLabel: 'Open Settings',
-          borderColor: 'rgba(255, 59, 48, 0.45)',
-          bgTint: 'rgba(255, 59, 48, 0.12)',
           onPress: () => Linking.openSettings().catch(() => { }),
         };
       }
@@ -457,8 +455,6 @@ export default function SettingsScreen() {
         title: 'Enable disruption alerts',
         subtitle: 'Turn on notifications to get real-time delay & closure alerts',
         actionLabel: 'Turn On',
-        borderColor: 'rgba(0, 152, 212, 0.45)',
-        bgTint: 'rgba(0, 152, 212, 0.12)',
         onPress: handleRequestNotificationPermission,
       };
     }
@@ -470,8 +466,6 @@ export default function SettingsScreen() {
         title: 'Nearby detection needs Always location',
         subtitle: 'Allow background location to track arrival automatically',
         actionLabel: 'Open Settings',
-        borderColor: 'rgba(255, 165, 0, 0.45)',
-        bgTint: 'rgba(255, 165, 0, 0.12)',
         onPress: () => Linking.openSettings().catch(() => { }),
       };
     }
@@ -483,8 +477,6 @@ export default function SettingsScreen() {
         title: 'Set Home & Work stations to track',
         subtitle: 'Nearby detection requires at least one commute station',
         actionLabel: 'Set Stations',
-        borderColor: 'rgba(0, 122, 255, 0.45)',
-        bgTint: 'rgba(0, 122, 255, 0.12)',
         onPress: () => setShowFixItSheet(true),
       };
     }
@@ -621,12 +613,9 @@ export default function SettingsScreen() {
           {attentionRow && (
             <LiquidGlassView
               borderRadius={16}
-              borderColor={attentionRow.borderColor || 'rgba(255, 59, 48, 0.45)'}
               style={styles.attentionCardOuter}
-              contentStyle={[
-                styles.attentionContent,
-                attentionRow.bgTint ? { backgroundColor: attentionRow.bgTint } : null,
-              ]}
+              contentStyle={styles.attentionContent}
+              testID="settings-attention-card"
             >
               <View style={styles.attentionLeft}>
                 {attentionRow.icon}
@@ -1385,7 +1374,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     padding: 14,
     gap: 12,
-    backgroundColor: 'rgba(255, 59, 48, 0.12)',
   },
   attentionLeft: {
     flexDirection: 'row',

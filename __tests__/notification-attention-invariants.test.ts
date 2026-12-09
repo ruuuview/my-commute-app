@@ -34,4 +34,18 @@ describe('Notification Settings Truth Table Invariants', () => {
     expect(settingsSrc).toMatch(/AppState\.addEventListener\('change',\s*\(state\)\s*=>\s*\{/);
     expect(settingsSrc).toMatch(/if\s*\(state\s*===\s*'active'\)\s*\{\s*void checkOsPermissions\(\);/);
   });
+
+  test('attentionRow uses clear LiquidGlassView without tinted background wash or colored side border overrides', () => {
+    expect(settingsSrc).not.toMatch(/\bbgTint\b/);
+    const attentionRenderMatch = settingsSrc.match(/\{attentionRow && \(\s*<LiquidGlassView[\s\S]*?>/);
+    expect(attentionRenderMatch).not.toBeNull();
+    expect(attentionRenderMatch![0]).not.toMatch(/borderColor=/);
+    expect(attentionRenderMatch![0]).not.toMatch(/backgroundColor/);
+    const attentionOuterBlock = settingsSrc.match(/attentionCardOuter:\s*\{[\s\S]*?\},/);
+    expect(attentionOuterBlock).not.toBeNull();
+    expect(attentionOuterBlock![0]).not.toMatch(/backgroundColor|borderColor/);
+    const attentionContentBlock = settingsSrc.match(/attentionContent:\s*\{[\s\S]*?\},/);
+    expect(attentionContentBlock).not.toBeNull();
+    expect(attentionContentBlock![0]).not.toMatch(/backgroundColor|borderColor/);
+  });
 });

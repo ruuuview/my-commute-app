@@ -13,6 +13,7 @@ const moduleAttrPath = path.resolve(rootDir, 'modules/my-commute-live-activity/i
 const liveActivityServicePath = path.resolve(rootDir, 'services/LiveActivityService.ts');
 const apnsDispatcherPath = path.resolve(rootDir, '../backend/push/apnsDispatcher.ts');
 const pushAlertsCronPath = path.resolve(rootDir, '../backend/app/api/cron/push-alerts/route.ts');
+const pushAlertsEnginePath = path.resolve(rootDir, '../backend/lib/pushAlertsEngine.ts');
 const pollCronPath = path.resolve(rootDir, '../backend/app/api/cron/poll/route.ts');
 
 describe('Phase 4: cardKind View Branching (DeliveryTrackView.swift)', () => {
@@ -102,10 +103,54 @@ describe('Phase 4: Emitter cardKind invariants', () => {
     expect(apnsContent).toContain('cardKind?: string;');
 
     const pushAlertsContent = fs.readFileSync(pushAlertsCronPath, 'utf8');
-    expect(pushAlertsContent).toMatch(/cardKind:\s*['"]shush['"]/);
+    expect(pushAlertsContent).toContain("from '@/lib/pushAlertsEngine'");
+    expect(pushAlertsContent).toContain('dispatchWindowAlertForProfile');
+
+    const pushAlertsEngineContent = fs.readFileSync(pushAlertsEnginePath, 'utf8');
+    expect(pushAlertsEngineContent).toMatch(/cardKind:\s*['"]shush['"]/);
 
     const pollContent = fs.readFileSync(pollCronPath, 'utf8');
     expect(pollContent).toMatch(/cardKind:\s*['"]shush['"]/);
   });
 });
+
+describe('Phase 4: Dynamic Island cardKind Branching (MyCommuteLiveActivity.swift)', () => {
+  const liveActivityContent = fs.readFileSync(liveActivityPath, 'utf8');
+
+  test('never combines context.attributes.isShushCard with context.state.severityTier >= 2', () => {
+    expect(liveActivityContent).not.toMatch(/isShushCard\s*\|\|\s*context\.state\.severityTier\s*>=\s*2/);
+    expect(liveActivityContent).not.toMatch(/context\.state\.severityTier\s*>=\s*2\s*\|\|\s*context\.attributes\.isShushCard/);
+  });
+
+  test('DynamicIslandExpandedRegion(.trailing) branches strictly on context.attributes.isShushCard', () => {
+    const trailingStart = liveActivityContent.indexOf('DynamicIslandExpandedRegion(.trailing)');
+    const bottomStart = liveActivityContent.indexOf('DynamicIslandExpandedRegion(.bottom)');
+    expect(trailingStart).toBeGreaterThan(-1);
+    expect(bottomStart).toBeGreaterThan(trailingStart);
+    const trailingBlock = liveActivityContent.slice(trailingStart, bottomStart);
+    expect(trailingBlock).toContain('if context.attributes.isShushCard {');
+    expect(trailingBlock).not.toContain('severityTier >= 2');
+  });
+
+  test('DynamicIslandExpandedRegion(.bottom) branches strictly on context.attributes.isShushCard', () => {
+    const bottomStart = liveActivityContent.indexOf('DynamicIslandExpandedRegion(.bottom)');
+    const compactStart = liveActivityContent.indexOf('compactLeading:');
+    expect(bottomStart).toBeGreaterThan(-1);
+    expect(compactStart).toBeGreaterThan(bottomStart);
+    const bottomBlock = liveActivityContent.slice(bottomStart, compactStart);
+    expect(bottomBlock).toContain('if context.attributes.isShushCard {');
+    expect(bottomBlock).not.toContain('severityTier >= 2');
+  });
+
+  test('CompactIslandView leading region branches strictly on context.attributes.isShushCard', () => {
+    const compactStart = liveActivityContent.indexOf('private struct CompactIslandView: View');
+    const compactElseStart = liveActivityContent.indexOf('} else {\n      if ', compactStart);
+    expect(compactStart).toBeGreaterThan(-1);
+    expect(compactElseStart).toBeGreaterThan(compactStart);
+    const leadingBlock = liveActivityContent.slice(compactElseStart, compactElseStart + 350);
+    expect(leadingBlock).toContain('if context.attributes.isShushCard {');
+    expect(leadingBlock).not.toContain('severityTier >= 2');
+  });
+});
+
 

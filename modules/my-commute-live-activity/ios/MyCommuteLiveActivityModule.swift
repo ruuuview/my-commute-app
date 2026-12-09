@@ -17,11 +17,18 @@ import UIKit
 public class MyCommuteLiveActivityModule: Module {
   private let appGroupId = "group.com.mycommute.app"
   private let mirrorFileName = "live-activity-mirror.json"
+  private let stateLock = NSLock()
   private var pushToStartTask: Task<Void, Never>?
+  private var activityUpdatesTask: Task<Void, Never>?
   // Startup race fix: caches the most recent Push-to-Start token (hex string)
   // so JS can recover it via getPushToStartToken even if the token was emitted
   // before the JS listener attached.
   private var cachedPushToStartToken: String?
+  private var cachedLiveActivityTokens: [String: [String: String]] = [:]
+  private var observedTokenTasks: [String: Task<Void, Never>] = [:]
+  private var supersededActivityIds: Set<String> = []
+  private var activitySeenSeq: [String: Int] = [:]
+  private var nextActivitySeq: Int = 0
 
   public func definition() -> ModuleDefinition {
     Name("MyCommuteLiveActivityModule")
@@ -30,12 +37,12 @@ public class MyCommuteLiveActivityModule: Module {
 
     OnCreate {
       self.startPushToStartObservation()
+      self.startActivityUpdatesObservation()
       self.registerNotificationCategories()
     }
 
     OnDestroy {
-      self.pushToStartTask?.cancel()
-      self.pushToStartTask = nil
+      self.cancelAllObservations()
     }
 
     AsyncFunction("startCommuteActivity") { (payload: [String: Any]) -> String? in
@@ -45,6 +52,8 @@ public class MyCommuteLiveActivityModule: Module {
       // 1. Singleton Enforce: Atomic teardown of all pre-existing Live Activities
       let existingActivities = Activity<MyCommuteLiveActivityAttributes>.activities
       for oldActivity in existingActivities {
+        let oldTask = self.markSupersededAndCancelTask(activityId: oldActivity.id)
+        oldTask?.cancel()
         Task {
           await oldActivity.end(nil, dismissalPolicy: .immediate)
         }
@@ -88,15 +97,7 @@ public class MyCommuteLiveActivityModule: Module {
         )
 
         // 2. Observe Live Activity Push Token updates (handles token rotation)
-        Task {
-          for await tokenData in activity.pushTokenUpdates {
-            let tokenStr = tokenData.map { String(format: "%02x", $0) }.joined()
-            self.sendEvent("onLiveActivityPushTokenUpdate", [
-              "journeyId": journeyId,
-              "token": tokenStr
-            ])
-          }
-        }
+        self.observePushTokenUpdates(for: activity)
 
         return activity.id
       } catch {
@@ -160,6 +161,8 @@ public class MyCommuteLiveActivityModule: Module {
         staleDate: nil
       )
       for activity in activities {
+        let oldTask = self.markSupersededAndCancelTask(activityId: activity.id)
+        oldTask?.cancel()
         Task {
           await activity.end(content, dismissalPolicy: .immediate)
         }
@@ -285,7 +288,110 @@ public class MyCommuteLiveActivityModule: Module {
     // JS attaches its listener, so an early token emission would be lost. JS
     // queries this cached value once during initTokenListeners().
     AsyncFunction("getPushToStartToken") { () -> String? in
-      return self.cachedPushToStartToken
+      return self.getPushToStartTokenLocked()
+    }
+
+    AsyncFunction("getActiveLiveActivityTokens") { () -> [[String: String]] in
+      return self.getActiveLiveActivityTokensLocked()
+    }
+  }
+
+  // MARK: - Thread-safe State Accessors (NSLock)
+
+  private func getPushToStartTokenLocked() -> String? {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return cachedPushToStartToken
+  }
+
+  private func setPushToStartTokenLocked(_ token: String) {
+    stateLock.lock()
+    cachedPushToStartToken = token
+    stateLock.unlock()
+  }
+
+  private func getActiveLiveActivityTokensLocked() -> [[String: String]] {
+    var activeIds: Set<String>? = nil
+    if #available(iOS 16.2, *) {
+      activeIds = Set(
+        Activity<MyCommuteLiveActivityAttributes>.activities
+          .filter { $0.activityState != .ended && $0.activityState != .dismissed }
+          .map { $0.id }
+      )
+    }
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return cachedLiveActivityTokens.compactMap { (activityId, entry) in
+      if supersededActivityIds.contains(activityId) {
+        return nil
+      }
+      if let activeIds = activeIds, !activeIds.contains(activityId) {
+        return nil
+      }
+      return entry
+    }
+  }
+
+  private func isActivitySuperseded(_ activityId: String) -> Bool {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return supersededActivityIds.contains(activityId)
+  }
+
+  private func recordActivitySeen(_ activityId: String) -> Int {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if let existing = activitySeenSeq[activityId] {
+      return existing
+    }
+    nextActivitySeq += 1
+    activitySeenSeq[activityId] = nextActivitySeq
+    return nextActivitySeq
+  }
+
+  private func seenSeq(for activityId: String) -> Int {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    return activitySeenSeq[activityId] ?? 0
+  }
+
+  private func markSupersededAndCancelTask(activityId: String) -> Task<Void, Never>? {
+    stateLock.lock()
+    supersededActivityIds.insert(activityId)
+    cachedLiveActivityTokens.removeValue(forKey: activityId)
+    let task = observedTokenTasks.removeValue(forKey: activityId)
+    stateLock.unlock()
+    return task
+  }
+
+  private func recordLiveActivityTokenIfActive(activityId: String, journeyId: String, token: String) -> Bool {
+    stateLock.lock()
+    defer { stateLock.unlock() }
+    if supersededActivityIds.contains(activityId) {
+      return false
+    }
+    cachedLiveActivityTokens[activityId] = [
+      "activityId": activityId,
+      "journeyId": journeyId,
+      "token": token
+    ]
+    return true
+  }
+
+  private func cancelAllObservations() {
+    stateLock.lock()
+    let ptsTask = pushToStartTask
+    pushToStartTask = nil
+    let updatesTask = activityUpdatesTask
+    activityUpdatesTask = nil
+    let tokenTasks = Array(observedTokenTasks.values)
+    observedTokenTasks.removeAll()
+    stateLock.unlock()
+
+    ptsTask?.cancel()
+    updatesTask?.cancel()
+    for task in tokenTasks {
+      task.cancel()
     }
   }
 
@@ -293,15 +399,213 @@ public class MyCommuteLiveActivityModule: Module {
 
   private func startPushToStartObservation() {
     guard #available(iOS 17.2, *) else { return }
-    pushToStartTask?.cancel()
-    pushToStartTask = Task { [weak self] in
+    let newTask = Task { [weak self] in
       for await tokenData in Activity<MyCommuteLiveActivityAttributes>.pushToStartTokenUpdates {
+        if Task.isCancelled { return }
         guard let self = self else { return }
         let tokenStr = tokenData.map { String(format: "%02x", $0) }.joined()
-        self.cachedPushToStartToken = tokenStr
+        self.setPushToStartTokenLocked(tokenStr)
         self.sendEvent("onPushToStartTokenUpdate", ["token": tokenStr])
       }
     }
+    stateLock.lock()
+    let previousTask = pushToStartTask
+    pushToStartTask = newTask
+    stateLock.unlock()
+    previousTask?.cancel()
+  }
+
+  // MARK: - Activity Updates, Shush Dedup & Push Token Observation (iOS 16.2+)
+
+  @available(iOS 16.2, *)
+  private static func isShushDisruptionActivity(_ activity: Activity<MyCommuteLiveActivityAttributes>) -> Bool {
+    if activity.attributes.cardKind == "journey" {
+      return false
+    }
+    return activity.attributes.cardKind == "shush" || activity.attributes.journeyId.hasPrefix("disruption-")
+  }
+
+  private static func normalizeLineId(_ rawLineId: String) -> String {
+    let trimmed = rawLineId
+      .lowercased()
+      .replacingOccurrences(of: " line", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: "&", with: "-")
+      .replacingOccurrences(of: " ", with: "-")
+    let compact = trimmed.replacingOccurrences(of: "-", with: "")
+    if compact == "hammersmith" || compact == "hammersmithcity" {
+      return "hammersmith-city"
+    }
+    if compact == "waterloocity" || compact == "waterlooandcity" {
+      return "waterloo-city"
+    }
+    return trimmed
+  }
+
+  private func startActivityUpdatesObservation() {
+    guard #available(iOS 16.2, *) else { return }
+    let existing = Activity<MyCommuteLiveActivityAttributes>.activities
+    self.reconcileAndObserveActivities(existing)
+
+    let newTask = Task { [weak self] in
+      for await activity in Activity<MyCommuteLiveActivityAttributes>.activityUpdates {
+        if Task.isCancelled { return }
+        guard let self = self else { return }
+        self.handleActivityUpdate(activity)
+      }
+    }
+    stateLock.lock()
+    let previousTask = activityUpdatesTask
+    activityUpdatesTask = newTask
+    stateLock.unlock()
+    previousTask?.cancel()
+  }
+
+  @available(iOS 16.2, *)
+  private func handleActivityUpdate(_ activity: Activity<MyCommuteLiveActivityAttributes>) {
+    if activity.activityState == .ended || activity.activityState == .dismissed {
+      let oldTask = self.markSupersededAndCancelTask(activityId: activity.id)
+      oldTask?.cancel()
+      return
+    }
+    if self.isActivitySuperseded(activity.id) {
+      return
+    }
+    _ = self.recordActivitySeen(activity.id)
+
+    if Self.isShushDisruptionActivity(activity) {
+      self.reconcileShushDisruptionActivities(
+        Activity<MyCommuteLiveActivityAttributes>.activities,
+        incoming: activity
+      )
+    }
+
+    if !self.isActivitySuperseded(activity.id) {
+      self.observePushTokenUpdates(for: activity)
+    }
+  }
+
+  @available(iOS 16.2, *)
+  private func reconcileAndObserveActivities(_ activities: [Activity<MyCommuteLiveActivityAttributes>]) {
+    for act in activities {
+      if act.activityState == .ended || act.activityState == .dismissed {
+        let oldTask = self.markSupersededAndCancelTask(activityId: act.id)
+        oldTask?.cancel()
+      } else {
+        _ = self.recordActivitySeen(act.id)
+      }
+    }
+
+    self.reconcileShushDisruptionActivities(activities, incoming: nil)
+
+    for act in activities {
+      if act.activityState != .ended && act.activityState != .dismissed && !self.isActivitySuperseded(act.id) {
+        self.observePushTokenUpdates(for: act)
+      }
+    }
+  }
+
+  @available(iOS 16.2, *)
+  private func reconcileShushDisruptionActivities(
+    _ activities: [Activity<MyCommuteLiveActivityAttributes>],
+    incoming: Activity<MyCommuteLiveActivityAttributes>?
+  ) {
+    var byId: [String: Activity<MyCommuteLiveActivityAttributes>] = [:]
+    for act in activities {
+      byId[act.id] = act
+    }
+    if let incoming = incoming {
+      byId[incoming.id] = incoming
+    }
+
+    var shushByLine: [String: [Activity<MyCommuteLiveActivityAttributes>]] = [:]
+    for act in byId.values {
+      // Strictly filter for shush disruption cards; NEVER touch cardKind == "journey" or other lineIds.
+      guard Self.isShushDisruptionActivity(act) else { continue }
+      guard act.activityState != .ended && act.activityState != .dismissed else { continue }
+      guard !self.isActivitySuperseded(act.id) else { continue }
+      _ = self.recordActivitySeen(act.id)
+
+      let normLineId = Self.normalizeLineId(act.attributes.lineId)
+      guard !normLineId.isEmpty else { continue }
+      shushByLine[normLineId, default: []].append(act)
+    }
+
+    for (_, group) in shushByLine where group.count > 1 {
+      guard let kept = group.max(by: { a, b in
+        let tsA = max(a.content.state.sessionStartTime, a.content.state.etaTimestamp)
+        let tsB = max(b.content.state.sessionStartTime, b.content.state.etaTimestamp)
+        if tsA != tsB {
+          return tsA < tsB
+        }
+        return self.seenSeq(for: a.id) < self.seenSeq(for: b.id)
+      }) else { continue }
+
+      for old in group where old.id != kept.id {
+        let oldTask = self.markSupersededAndCancelTask(activityId: old.id)
+        oldTask?.cancel()
+        self.sendEvent("onActivityUpdate", [
+          "type": "shush_superseded",
+          "activityId": old.id,
+          "journeyId": old.attributes.journeyId,
+          "lineId": old.attributes.lineId
+        ])
+        Task {
+          await old.end(nil, dismissalPolicy: .immediate)
+        }
+      }
+    }
+  }
+
+  @available(iOS 16.2, *)
+  private func observePushTokenUpdates(for activity: Activity<MyCommuteLiveActivityAttributes>) {
+    guard activity.activityState != .ended && activity.activityState != .dismissed else { return }
+    let activityId = activity.id
+    let journeyId = activity.attributes.journeyId
+
+    stateLock.lock()
+    if supersededActivityIds.contains(activityId) || observedTokenTasks[activityId] != nil {
+      stateLock.unlock()
+      return
+    }
+    if let initialTokenData = activity.pushToken {
+      let initialTokenStr = initialTokenData.map { String(format: "%02x", $0) }.joined()
+      if !initialTokenStr.isEmpty {
+        cachedLiveActivityTokens[activityId] = [
+          "activityId": activityId,
+          "journeyId": journeyId,
+          "token": initialTokenStr
+        ]
+      }
+    }
+    let task = Task { [weak self] in
+      for await tokenData in activity.pushTokenUpdates {
+        if Task.isCancelled { return }
+        guard let self = self else { return }
+        if activity.activityState == .ended || activity.activityState == .dismissed {
+          let oldTask = self.markSupersededAndCancelTask(activityId: activityId)
+          oldTask?.cancel()
+          return
+        }
+        let tokenStr = tokenData.map { String(format: "%02x", $0) }.joined()
+        guard !tokenStr.isEmpty else { continue }
+        let recorded = self.recordLiveActivityTokenIfActive(
+          activityId: activityId,
+          journeyId: journeyId,
+          token: tokenStr
+        )
+        if !recorded {
+          return
+        }
+        self.sendEvent("onLiveActivityPushTokenUpdate", [
+          "journeyId": journeyId,
+          "activityId": activityId,
+          "token": tokenStr
+        ])
+      }
+    }
+    observedTokenTasks[activityId] = task
+    stateLock.unlock()
   }
 
   // MARK: - Native Notification Categories (iOS 15+)

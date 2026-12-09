@@ -1,5 +1,6 @@
 import fs from 'fs';
 import path from 'path';
+import { Platform } from 'react-native';
 
 describe('Live Activity Transit Corridor & Invariant Suite', () => {
   const rootDir = path.resolve(__dirname, '..');
@@ -403,6 +404,322 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(dispatcher).toContain("'relevance-score'");
       expect(dispatcher).toMatch(/reason: cleanReasonForPayload/);
       expect(dispatcher).toContain('function cleanReasonForPayload');
+    });
+  });
+
+  describe('Pass 9: Live Activity Token Sync, Startup Replay, Race Protection & Redacted Logging', () => {
+    const originalOS = Platform.OS;
+    const originalFetch = global.fetch;
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 12; i++) {
+        await Promise.resolve();
+      }
+    };
+
+    afterAll(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native') as { Platform: { OS: string } };
+      rn.Platform.OS = originalOS;
+      (Platform as { OS: string }).OS = originalOS;
+      global.fetch = originalFetch;
+    });
+
+    function setupServiceTest(overrides?: {
+      activeTokens?: { activityId: string; journeyId: string; token: string }[];
+    }) {
+      jest.resetModules();
+      jest.clearAllMocks();
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const rn = require('react-native') as { Platform: { OS: string } };
+      rn.Platform.OS = 'ios';
+
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { createMMKV } = require('react-native-mmkv') as typeof import('react-native-mmkv');
+      const queueMMKV = createMMKV({ id: 'live-activity-token-queue' });
+      queueMMKV.clearAll();
+
+      let pushToStartCb: ((event: { token: string }) => void) | null = null;
+      let liveActivityCb: ((event: { journeyId: string; activityId?: string; token: string }) => void) | null = null;
+
+      const mockNativeMod = {
+        addPushToStartListener: jest.fn((cb: (event: { token: string }) => void) => {
+          pushToStartCb = cb;
+          return { remove: jest.fn() };
+        }),
+        addLiveActivityPushTokenListener: jest.fn(
+          (cb: (event: { journeyId: string; activityId?: string; token: string }) => void) => {
+            liveActivityCb = cb;
+            return { remove: jest.fn() };
+          }
+        ),
+        getPushToStartToken: jest.fn().mockResolvedValue(null),
+        getActiveLiveActivityTokens: jest.fn().mockResolvedValue(overrides?.activeTokens ?? []),
+      };
+
+      jest.doMock('../modules/my-commute-live-activity', () => ({
+        __esModule: true,
+        default: mockNativeMod,
+        ...mockNativeMod,
+      }));
+
+      jest.doMock('../services/deviceIdentity', () => ({
+        ensureDeviceIdentity: jest.fn().mockResolvedValue({
+          userId: 'mock-user-123',
+          apiKey: 'mock-api-key',
+        }),
+      }));
+
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true }),
+      }) as unknown as typeof fetch;
+
+      const {
+        LiveActivityService,
+        LIVE_ACTIVITY_TOKEN_QUEUE_KEY,
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+      } = require('../services/LiveActivityService') as typeof import('../services/LiveActivityService');
+
+      return {
+        LiveActivityService,
+        LIVE_ACTIVITY_TOKEN_QUEUE_KEY,
+        queueMMKV,
+        mockNativeMod,
+        getPushToStartCb: () => pushToStartCb,
+        getLiveActivityCb: () => liveActivityCb,
+      };
+    }
+
+    it('exports getActiveLiveActivityTokens and activityId listener contract from bridge index.ts', () => {
+      const bridgeIndexSource = fs.readFileSync(
+        path.resolve(rootDir, 'modules/my-commute-live-activity/index.ts'),
+        'utf8'
+      );
+      expect(bridgeIndexSource).toContain('export async function getActiveLiveActivityTokens');
+      expect(bridgeIndexSource).toContain('activityId?: string');
+      expect(bridgeIndexSource).toContain('getActiveLiveActivityTokens(): Promise<');
+    });
+
+    it('(a) replays active tokens from getActiveLiveActivityTokens() on initTokenListeners() with activityId', async () => {
+      const activeToken = 'aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899';
+      const { LiveActivityService, mockNativeMod } = setupServiceTest({
+        activeTokens: [
+          {
+            activityId: 'act-shush-replay-1',
+            journeyId: 'disruption-victoria',
+            token: activeToken,
+          },
+        ],
+      });
+
+      try {
+        LiveActivityService.initTokenListeners();
+        await flushMicrotasks();
+
+        expect(mockNativeMod.getActiveLiveActivityTokens).toHaveBeenCalledTimes(1);
+        expect(global.fetch).toHaveBeenCalledWith(
+          expect.stringContaining('/api/devices/tokens'),
+          expect.objectContaining({
+            method: 'POST',
+            body: expect.any(String),
+          })
+        );
+
+        const bodies = (global.fetch as jest.Mock).mock.calls.map((c: any[]) => JSON.parse(c[1].body));
+        expect(bodies).toContainEqual({
+          tokenType: 'liveActivity',
+          token: activeToken,
+          journeyId: 'disruption-victoria',
+          activityId: 'act-shush-replay-1',
+          userId: 'mock-user-123',
+        });
+      } finally {
+        LiveActivityService._resetTokenListenersForTesting();
+      }
+    });
+
+    it('(b1) forwards activityId from onLiveActivityPushTokenUpdate into POST /api/devices/tokens body', async () => {
+      const laToken = '11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff';
+      const { LiveActivityService, getLiveActivityCb } = setupServiceTest();
+
+      try {
+        LiveActivityService.initTokenListeners();
+        await flushMicrotasks();
+
+        const cb = getLiveActivityCb();
+        expect(cb).not.toBeNull();
+        cb!({
+          journeyId: 'disruption-central',
+          activityId: 'act-central-2',
+          token: laToken,
+        });
+        await flushMicrotasks();
+
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        const [, init] = (global.fetch as jest.Mock).mock.calls[0];
+        const body = JSON.parse(init.body);
+        expect(body).toEqual({
+          tokenType: 'liveActivity',
+          token: laToken,
+          journeyId: 'disruption-central',
+          activityId: 'act-central-2',
+          userId: 'mock-user-123',
+        });
+      } finally {
+        LiveActivityService._resetTokenListenersForTesting();
+      }
+    });
+
+    it('(b2) prevents an older/superseded activityId failure from overwriting a newer activityId in MMKV tokenQueue', async () => {
+      const oldToken = '0000111122223333444455556666777788889999aaaabbbbccccddddeeeeffff';
+      const newToken = 'ffffeeeeddddccccbbbbaaaa9999888877776666555544443333222211110000';
+      const { LiveActivityService, LIVE_ACTIVITY_TOKEN_QUEUE_KEY, queueMMKV, getLiveActivityCb } =
+        setupServiceTest();
+
+      try {
+        LiveActivityService.initTokenListeners();
+        await flushMicrotasks();
+
+        let rejectOldFetch: ((err: Error) => void) | null = null;
+        (global.fetch as jest.Mock)
+          .mockImplementationOnce(
+            () =>
+              new Promise((_resolve, reject) => {
+                rejectOldFetch = reject;
+              })
+          )
+          .mockRejectedValueOnce(new Error('Network offline for new activity'));
+
+        const cb = getLiveActivityCb()!;
+        // 1. Old activityId starts syncing (in-flight)
+        cb({
+          journeyId: 'disruption-jubilee',
+          activityId: 'act-jubilee-old',
+          token: oldToken,
+        });
+        await flushMicrotasks();
+
+        // 2. Newer activityId supersedes old one for same journeyId and fails -> queued in MMKV
+        cb({
+          journeyId: 'disruption-jubilee',
+          activityId: 'act-jubilee-new',
+          token: newToken,
+        });
+        await flushMicrotasks();
+
+        // 3. Old activityId's in-flight fetch now fails — MUST NOT overwrite newer activityId in MMKV!
+        rejectOldFetch!(new Error('Late failure for old activity'));
+        await flushMicrotasks();
+
+        const queuedRaw = queueMMKV.getString(LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
+        expect(queuedRaw).toBeTruthy();
+        const queued = JSON.parse(queuedRaw!);
+        expect(queued['liveActivity:disruption-jubilee']).toBeDefined();
+        expect(queued['liveActivity:disruption-jubilee'].activityId).toBe('act-jubilee-new');
+        expect(queued['liveActivity:disruption-jubilee'].token).toBe(newToken);
+
+        // 4. Late event from already-superseded act-jubilee-old is ignored completely
+        (global.fetch as jest.Mock).mockClear();
+        cb({
+          journeyId: 'disruption-jubilee',
+          activityId: 'act-jubilee-old',
+          token: oldToken,
+        });
+        await flushMicrotasks();
+        expect(global.fetch).not.toHaveBeenCalled();
+
+        const afterLateRaw = queueMMKV.getString(LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
+        const afterLate = JSON.parse(afterLateRaw!);
+        expect(afterLate['liveActivity:disruption-jubilee'].activityId).toBe('act-jubilee-new');
+        expect(afterLate['liveActivity:disruption-jubilee'].token).toBe(newToken);
+      } finally {
+        LiveActivityService._resetTokenListenersForTesting();
+      }
+    });
+
+    it('(c) never logs full raw APNs tokens in LiveActivityService.ts', async () => {
+      const ptsRawToken = 'deadbeef00112233445566778899aabbccddeeff00112233445566778899cafe';
+      const laRawToken = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {});
+      const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      const errorSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+      const { LiveActivityService, getPushToStartCb, getLiveActivityCb } = setupServiceTest();
+
+      try {
+        LiveActivityService.initTokenListeners();
+        await flushMicrotasks();
+
+        getPushToStartCb()!({ token: ptsRawToken });
+        getLiveActivityCb()!({
+          journeyId: 'disruption-northern',
+          activityId: 'act-northern-1',
+          token: laRawToken,
+        });
+        await flushMicrotasks();
+
+        const allLoggedStrings = [...logSpy.mock.calls, ...warnSpy.mock.calls, ...errorSpy.mock.calls]
+          .flat()
+          .map((arg) => String(arg));
+
+        for (const msg of allLoggedStrings) {
+          expect(msg).not.toContain(ptsRawToken);
+          expect(msg).not.toContain(laRawToken);
+        }
+        expect(logSpy).toHaveBeenCalled();
+      } finally {
+        logSpy.mockRestore();
+        warnSpy.mockRestore();
+        errorSpy.mockRestore();
+        LiveActivityService._resetTokenListenersForTesting();
+      }
+    });
+  });
+
+  describe('Pass 10: MyCommuteLiveActivityModule Swift ActivityUpdates, Dedup & Lock Contracts', () => {
+    const moduleSwiftPath = path.resolve(
+      rootDir,
+      'modules/my-commute-live-activity/ios/MyCommuteLiveActivityModule.swift'
+    );
+
+    it('guards shared mutable token/task state with NSLock', () => {
+      const swift = fs.readFileSync(moduleSwiftPath, 'utf8');
+      expect(swift).toContain('NSLock()');
+      expect(swift).toContain('cachedPushToStartToken');
+      expect(swift).toContain('cachedLiveActivityTokens');
+      expect(swift).toContain('observedTokenTasks');
+      expect(swift).toContain('supersededActivityIds');
+    });
+
+    it('scans existing activities and observes activityUpdates in OnCreate, and cancels tasks in OnDestroy', () => {
+      const swift = fs.readFileSync(moduleSwiftPath, 'utf8');
+      expect(swift).toContain('Activity<MyCommuteLiveActivityAttributes>.activities');
+      expect(swift).toContain('Activity<MyCommuteLiveActivityAttributes>.activityUpdates');
+      expect(swift).toContain('startActivityUpdatesObservation()');
+      expect(swift).toMatch(/OnDestroy\s*\{[\s\S]*?cancel/);
+    });
+
+    it('filters strictly for shush disruption cards and never touches journey cards during dedup', () => {
+      const swift = fs.readFileSync(moduleSwiftPath, 'utf8');
+      expect(swift).toContain('cardKind == "journey"');
+      expect(swift).toContain('cardKind == "shush"');
+      expect(swift).toContain('hasPrefix("disruption-")');
+      expect(swift).toContain('await old.end(nil, dismissalPolicy: .immediate)');
+    });
+
+    it('observes pushTokenUpdates with [weak self], includes activityId, and exposes getActiveLiveActivityTokens', () => {
+      const swift = fs.readFileSync(moduleSwiftPath, 'utf8');
+      expect(swift).toContain('AsyncFunction("getActiveLiveActivityTokens")');
+      expect(swift).toContain('"activityId": activityId');
+      // Ensure startCommuteActivity no longer spawns an untracked Task without [weak self] for pushTokenUpdates
+      const startSectionStart = swift.indexOf('AsyncFunction("startCommuteActivity")');
+      const updateSectionStart = swift.indexOf('AsyncFunction("updateCommuteActivity")');
+      const startSection = swift.slice(startSectionStart, updateSectionStart);
+      expect(startSection).not.toContain('for await tokenData in activity.pushTokenUpdates');
+      expect(swift).toMatch(/Task\s*\{\s*\[weak self\]\s*in[\s\S]*?for await tokenData in activity\.pushTokenUpdates/);
     });
   });
 });

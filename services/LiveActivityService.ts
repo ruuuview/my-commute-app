@@ -35,6 +35,7 @@ import MyCommuteLiveActivityModuleDefault, {
   addPushToStartListener,
   addLiveActivityPushTokenListener,
   getPushToStartToken,
+  getActiveLiveActivityTokens,
 } from '../modules/my-commute-live-activity';
 import { track } from './analyticsService';
 import { APP_CONFIG } from '../config/app.config';
@@ -85,6 +86,7 @@ export interface PendingTokenSyncItem {
   tokenType: 'device' | 'liveActivity' | 'pushToStart';
   token: string;
   journeyId?: string;
+  activityId?: string;
   enqueuedAt: number;
 }
 export type PendingTokenQueue = Record<string, PendingTokenSyncItem>;
@@ -218,6 +220,38 @@ export class LiveActivityService {
   private static tokenSubscriptions: { remove: () => void }[] = [];
   private static startupTokenRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private static flushTokenPromise: Promise<boolean> | null = null;
+  private static latestActivityByJourney: Record<string, { activityId: string; seq: number }> = {};
+  private static supersededActivityIdsByJourney: Record<string, Set<string>> = {};
+  private static activitySyncSeq = 0;
+
+  private static redactToken(token: string): string {
+    if (!token || token.length <= 12) return '***';
+    return `${token.slice(0, 6)}...${token.slice(-4)} (len=${token.length})`;
+  }
+
+  private static isSupersededActivity(journeyId?: string, activityId?: string): boolean {
+    if (!journeyId || !activityId) return false;
+    return this.supersededActivityIdsByJourney[journeyId]?.has(activityId) ?? false;
+  }
+
+  private static recordActiveActivityId(journeyId?: string, activityId?: string): boolean {
+    if (!journeyId || !activityId) return true;
+    if (this.isSupersededActivity(journeyId, activityId)) {
+      return false;
+    }
+    const current = this.latestActivityByJourney[journeyId];
+    if (current && current.activityId !== activityId) {
+      if (!this.supersededActivityIdsByJourney[journeyId]) {
+        this.supersededActivityIdsByJourney[journeyId] = new Set();
+      }
+      this.supersededActivityIdsByJourney[journeyId].add(current.activityId);
+    }
+    this.latestActivityByJourney[journeyId] = {
+      activityId,
+      seq: ++this.activitySyncSeq,
+    };
+    return true;
+  }
 
   /**
    * Deliver queued tokens after network recovery, app launch, or foregrounding.
@@ -263,6 +297,10 @@ export class LiveActivityService {
 
       for (const k of keys) {
         const item = queue[k];
+        if (this.isSupersededActivity(item.journeyId, item.activityId)) {
+          succeededKeys.push(k);
+          continue;
+        }
         try {
           const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
             method: 'POST',
@@ -275,6 +313,7 @@ export class LiveActivityService {
               tokenType: item.tokenType,
               token: item.token,
               journeyId: item.journeyId,
+              activityId: item.activityId,
               userId,
             }),
           });
@@ -294,7 +333,12 @@ export class LiveActivityService {
           if (latestRaw) {
             const latestQueue: PendingTokenQueue = JSON.parse(latestRaw);
             for (const key of succeededKeys) {
-              if (latestQueue[key] && latestQueue[key].enqueuedAt === queue[key]?.enqueuedAt) {
+              if (
+                latestQueue[key] &&
+                latestQueue[key].enqueuedAt === queue[key]?.enqueuedAt &&
+                latestQueue[key].token === queue[key]?.token &&
+                latestQueue[key].activityId === queue[key]?.activityId
+              ) {
                 delete latestQueue[key];
               }
             }
@@ -326,7 +370,7 @@ export class LiveActivityService {
     try {
       const subStart = addPushToStartListener((event) => {
         if (!event?.token) return;
-        console.log('[LiveActivityService] Push-to-Start token updated:', event.token);
+        console.log('[LiveActivityService] Push-to-Start token updated:', this.redactToken(event.token));
         backgroundStorage.set('push_to_start_token', event.token);
         track('shush_pushtostart_triggered');
         track('shush_token_rotated', { type: 'pushToStart' });
@@ -336,10 +380,14 @@ export class LiveActivityService {
 
       const subLive = addLiveActivityPushTokenListener((event) => {
         if (!event?.token) return;
-        console.log(`[LiveActivityService] Live Activity token for ${event.journeyId}:`, event.token);
+        if (this.isSupersededActivity(event.journeyId, event.activityId)) return;
+        console.log(
+          `[LiveActivityService] Live Activity token for ${event.journeyId} (activityId=${event.activityId ?? 'unknown'}):`,
+          this.redactToken(event.token)
+        );
         backgroundStorage.set('live_activity_token', event.token);
         track('shush_token_rotated', { type: 'liveActivity', journeyId: event.journeyId });
-        void this.syncTokenToBackend('liveActivity', event.token, event.journeyId);
+        void this.syncTokenToBackend('liveActivity', event.token, event.journeyId, event.activityId);
       });
       this.tokenSubscriptions.push(subLive);
     } catch (e) {
@@ -381,18 +429,42 @@ export class LiveActivityService {
     };
 
     queryStartupToken(retryDelays);
+
+    if (typeof getActiveLiveActivityTokens === 'function') {
+      void getActiveLiveActivityTokens()
+        .then((entries) => {
+          if (!Array.isArray(entries)) return;
+          for (const entry of entries) {
+            if (!entry?.token) continue;
+            if (this.isSupersededActivity(entry.journeyId, entry.activityId)) continue;
+            backgroundStorage.set('live_activity_token', entry.token);
+            void this.syncTokenToBackend('liveActivity', entry.token, entry.journeyId, entry.activityId);
+          }
+        })
+        .catch((e) => {
+          console.warn('[LiveActivityService] Startup active Live Activity tokens query failed:', e);
+        });
+    }
   }
 
   private static async syncTokenToBackend(
     tokenType: 'device' | 'liveActivity' | 'pushToStart',
     token: string,
-    journeyId?: string
+    journeyId?: string,
+    activityId?: string
   ): Promise<boolean> {
     const queueKey = journeyId ? `${tokenType}:${journeyId}` : tokenType;
+    const callTime = Date.now();
+    if (!this.recordActiveActivityId(journeyId, activityId)) {
+      return false;
+    }
     try {
       const { userId, apiKey } = await ensureDeviceIdentity();
       if (userId && apiKey) {
         this.cachedDeviceIdentity = { userId, apiKey };
+      }
+      if (this.isSupersededActivity(journeyId, activityId)) {
+        return false;
       }
       const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
         method: 'POST',
@@ -401,7 +473,7 @@ export class LiveActivityService {
           ...(userId && { 'x-user-id': userId }),
           ...(apiKey && { 'x-api-key': apiKey }),
         },
-        body: JSON.stringify({ tokenType, token, journeyId, userId }),
+        body: JSON.stringify({ tokenType, token, journeyId, activityId, userId }),
       });
 
       if (!res.ok) {
@@ -414,7 +486,11 @@ export class LiveActivityService {
           const raw = tokenQueue.getString(LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
           if (raw) {
             const queue: PendingTokenQueue = JSON.parse(raw);
-            if (queue[queueKey] && queue[queueKey].token === token) {
+            if (
+              queue[queueKey] &&
+              queue[queueKey].token === token &&
+              (!queue[queueKey].activityId || queue[queueKey].activityId === activityId)
+            ) {
               delete queue[queueKey];
               if (Object.keys(queue).length === 0) {
                 removeMMKVKey(tokenQueue, LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
@@ -431,14 +507,28 @@ export class LiveActivityService {
       return true;
     } catch (err) {
       console.warn(`[LiveActivityService] Failed to sync ${tokenType} token to backend:`, err);
+      if (this.isSupersededActivity(journeyId, activityId)) {
+        return false;
+      }
       try {
         const raw = tokenQueue.getString(LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
         const queue: PendingTokenQueue = raw ? JSON.parse(raw) : {};
+        const existing = queue[queueKey];
+        if (
+          existing &&
+          existing.activityId &&
+          activityId &&
+          existing.activityId !== activityId &&
+          existing.enqueuedAt > callTime
+        ) {
+          return false;
+        }
         queue[queueKey] = {
           tokenType,
           token,
           journeyId,
-          enqueuedAt: Date.now(),
+          activityId,
+          enqueuedAt: callTime,
         };
         tokenQueue.set(LIVE_ACTIVITY_TOKEN_QUEUE_KEY, JSON.stringify(queue));
       } catch (queueErr) {
@@ -1336,6 +1426,9 @@ export class LiveActivityService {
       this.startupTokenRetryTimer = null;
     }
     this.flushTokenPromise = null;
+    this.latestActivityByJourney = {};
+    this.supersededActivityIdsByJourney = {};
+    this.activitySyncSeq = 0;
     for (const sub of this.tokenSubscriptions) {
       sub.remove();
     }

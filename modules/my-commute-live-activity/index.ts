@@ -25,6 +25,7 @@ const mockFallbackModule = {
   setManualShushDate: async () => {},
   registerNotificationCategories: async () => {},
   getPushToStartToken: async () => null,
+  getActiveLiveActivityTokens: async (): Promise<ActiveLiveActivityTokenEntry[]> => [],
   addListener: () => ({ remove: () => {} }),
   removeListeners: () => {},
 };
@@ -122,6 +123,14 @@ export interface MyCommuteLiveActivity {
   registerNotificationCategories(): Promise<void>;
   /** Bridge-cached Push-to-Start token (hex), or null when none has been emitted yet. */
   getPushToStartToken(): Promise<string | null>;
+  /** Active Live Activity tokens currently observed by the native bridge. */
+  getActiveLiveActivityTokens(): Promise<ActiveLiveActivityTokenEntry[]>;
+}
+
+export interface ActiveLiveActivityTokenEntry {
+  activityId: string;
+  journeyId: string;
+  token: string;
 }
 
 export function addPushToStartListener(listener: (event: { token: string }) => void): EventSubscription {
@@ -129,7 +138,7 @@ export function addPushToStartListener(listener: (event: { token: string }) => v
 }
 
 export function addLiveActivityPushTokenListener(
-  listener: (event: { journeyId: string; token: string }) => void
+  listener: (event: { journeyId: string; token: string; activityId?: string }) => void
 ): EventSubscription {
   return (emitter as any).addListener('onLiveActivityPushTokenUpdate', listener);
 }
@@ -149,6 +158,25 @@ export async function getPushToStartToken(): Promise<string | null> {
     return await mod.getPushToStartToken();
   } catch {
     return null;
+  }
+}
+
+/**
+ * Returns all currently active Live Activity push tokens observed by the native
+ * bridge, recovering tokens emitted before JS listeners attached (e.g. Push-to-Start).
+ * Resolves to [] on any error or on non-iOS platforms.
+ */
+export async function getActiveLiveActivityTokens(): Promise<ActiveLiveActivityTokenEntry[]> {
+  if (Platform.OS !== 'ios') return [];
+  try {
+    const mod = MyCommuteLiveActivityModule as unknown as {
+      getActiveLiveActivityTokens?: () => Promise<ActiveLiveActivityTokenEntry[]>;
+    };
+    if (typeof mod.getActiveLiveActivityTokens !== 'function') return [];
+    const entries = await mod.getActiveLiveActivityTokens();
+    return Array.isArray(entries) ? entries : [];
+  } catch {
+    return [];
   }
 }
 

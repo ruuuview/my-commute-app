@@ -159,7 +159,7 @@ struct MyCommuteLiveActivityWidget: Widget {
           .padding(.leading, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          if context.attributes.isShushCard || context.state.severityTier >= 2 {
+          if context.attributes.isShushCard {
             DisruptionStatusLabel(state: context.state, iconSize: 16)
               .padding(.trailing, 4)
           } else {
@@ -168,7 +168,7 @@ struct MyCommuteLiveActivityWidget: Widget {
           }
         }
         DynamicIslandExpandedRegion(.bottom) {
-          if context.attributes.isShushCard || context.state.severityTier >= 2 {
+          if context.attributes.isShushCard {
             DisruptionExpandedBottomView(state: context.state, lineId: context.attributes.lineId)
               .padding(.horizontal, 4)
           } else {
@@ -393,7 +393,7 @@ private struct CompactIslandView: View {
           .accessibilityLabel(countdownAccessibilityLabel)
       }
     } else {
-      if context.state.severityTier >= 2 || context.attributes.isShushCard {
+      if context.attributes.isShushCard {
         HStack(spacing: 4.5) {
           AccentBar(lineId: context.attributes.lineId, width: 3.5, height: 11)
           ViewThatFits(in: .horizontal) {

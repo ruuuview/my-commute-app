@@ -16,6 +16,8 @@ interface INotificationTimeline {
   dismissAll: () => void;
   pause: () => void;
   resume: () => void;
+  /** Starts the entry spring after the pill card has laid out natively. */
+  notifyEntryLayout: () => void;
 }
 
 interface INotificationTimelineOptions {

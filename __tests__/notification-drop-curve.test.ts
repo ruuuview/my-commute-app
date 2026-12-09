@@ -15,7 +15,7 @@ const timelinePath = path.resolve(
 );
 
 describe('Notification entry drop uses spring instead of timing curve', () => {
-  it('drives the entry drop with withSpring(1, ENTER_DROP_SPRING) preceded by cold-mount buffer', () => {
+  it('drives the entry drop with withSpring(1, ENTER_DROP_SPRING) after the layout gate', () => {
     const timeline = fs.readFileSync(timelinePath, 'utf8');
     expect(timeline).toMatch(
       /drop\.value\s*=\s*withDelay\(\s*ENTER_DROP_DELAY,\s*withSpring\(1,\s*ENTER_DROP_SPRING\)\s*\)/,
@@ -25,10 +25,10 @@ describe('Notification entry drop uses spring instead of timing curve', () => {
   it('does NOT use withTiming for the entry drop (except reduceMotion branch)', () => {
     const timeline = fs.readFileSync(timelinePath, 'utf8');
 
-    // The reduceMotion branch (lines ~131-136) is allowed to use withTiming.
-    // Strip it out, then assert no withTiming drives drop.value = ... (1, ...).
+    // Every reduceMotion branch is allowed to use plain timings. Strip those
+    // branches, then assert no withTiming drives the drop on the normal path.
     const withoutReduceMotion = timeline.replace(
-      /if\s*\(reduceMotion\)\s*\{[\s\S]*?return;\s*\}/,
+      /if\s*\(reduceMotion\)\s*\{[\s\S]*?return;\s*\}/g,
       '',
     );
     expect(withoutReduceMotion).not.toMatch(

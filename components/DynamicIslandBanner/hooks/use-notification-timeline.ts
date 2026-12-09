@@ -25,6 +25,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   cancelAnimation,
   runOnJS,
+  useAnimatedReaction,
   useSharedValue,
   withDelay,
   withSpring,
@@ -35,6 +36,24 @@ const ENTER_SETTLE_MS = Math.max(
   ENTER_EXPAND_DELAY + (EXPAND_SPRING.duration ?? 0),
   ENTER_REVEAL_DELAY + 280,
 );
+
+/**
+ * Safety net for render paths that never report onLayout (tests, custom
+ * notification.render returning null). Native layout normally reports in one
+ * or two frames; this only prevents a permanently hidden pill.
+ */
+const ENTRY_LAYOUT_FALLBACK_MS = 400;
+
+const devNowMs = (): number =>
+  typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? performance.now()
+    : Date.now();
+
+const devEntryLog = (event: string): void => {
+  if (__DEV__) {
+    console.log(`[pill-entry] ${event} @ ${devNowMs().toFixed(1)}ms`);
+  }
+};
 
 const useNotificationTimeline = ({
   onDismiss,
@@ -65,54 +84,94 @@ const useNotificationTimeline = ({
   const exitRef = useRef<() => void>(() => {});
   const dismissHandler = useRef(onDismiss);
 
-  // Cold-mount warm-up. On the very first overlay mount the Skia/Metal layers
-  // (<Overlay/>, <Gooey/>, <GlassView/>, the liquid rim) are created from a
-  // null tree. Starting ENTER_DROP_DELAY in that same commit means the droplet
-  // springs before its chassis exists, so the drop visually teleports in.
-  // Two animation frames let those layers commit at drop=0 first; every
-  // subsequent trigger starts immediately.
-  const coldOverlayWarmedRef = useRef(false);
-  const coldFirstFrameRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
-  const coldSecondFrameRef = useRef<ReturnType<typeof requestAnimationFrame> | null>(null);
-  const coldSessionPendingRef = useRef(false);
+  // Native-layout warm-up. The entry spring must not start in the same commit
+  // that mounts the pill: the Skia/Metal chassis, the frosted surface, and the
+  // liquid rim gain real native bounds one or two frames later. Starting the
+  // spring earlier makes the droplet blast out of the island before the pill
+  // has painted. notifyEntryLayout() releases the spring once the card reports
+  // its real bounds; one further animation frame lets that laid-out card paint
+  // before motion starts. Warm replacements reuse the mounted card and spring
+  // immediately. The fallback only protects render paths that never lay out.
+  const entryPendingRef = useRef(false);
+  const entryFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const entryFrameRef = useRef<number | null>(null);
+  const cardLaidOutRef = useRef(false);
+  const startedSessionRef = useRef(0);
 
   dismissHandler.current = onDismiss;
 
-  const cancelColdDefer = useCallback(() => {
-    if (coldFirstFrameRef.current !== null) {
-      cancelAnimationFrame(coldFirstFrameRef.current);
-      coldFirstFrameRef.current = null;
+  const cancelEntry = useCallback(() => {
+    entryPendingRef.current = false;
+    if (entryFallbackRef.current !== null) {
+      clearTimeout(entryFallbackRef.current);
+      entryFallbackRef.current = null;
     }
-    if (coldSecondFrameRef.current !== null) {
-      cancelAnimationFrame(coldSecondFrameRef.current);
-      coldSecondFrameRef.current = null;
+    if (entryFrameRef.current !== null) {
+      cancelAnimationFrame(entryFrameRef.current);
+      entryFrameRef.current = null;
     }
-    coldSessionPendingRef.current = false;
   }, []);
 
-  const startSession = useCallback(() => {
-    cancelColdDefer();
+  const startSession = useCallback(
+    (warmCard: boolean) => {
+      cancelEntry();
 
-    // Reduce Motion uses plain timings and needs no metal warm-up.
-    if (reduceMotion || coldOverlayWarmedRef.current) {
-      coldOverlayWarmedRef.current = true;
-      setSession((value) => value + 1);
-      return;
+      // Reduce Motion uses plain timings, and a warm card has already painted.
+      if (reduceMotion || warmCard) {
+        devEntryLog(warmCard ? 'spring (warm card)' : 'spring (reduce motion)');
+        setSession((value) => value + 1);
+        return;
+      }
+
+      entryPendingRef.current = true;
+      entryFallbackRef.current = setTimeout(() => {
+        entryFallbackRef.current = null;
+        if (!entryPendingRef.current) return;
+        entryPendingRef.current = false;
+        if (__DEV__) {
+          console.warn(
+            '[pill-entry] no native layout within ' +
+              `${ENTRY_LAYOUT_FALLBACK_MS}ms; starting entry without draw gate`,
+          );
+        }
+        devEntryLog('spring (layout fallback)');
+        setSession((value) => value + 1);
+      }, ENTRY_LAYOUT_FALLBACK_MS);
+    },
+    [cancelEntry, reduceMotion],
+  );
+
+  const notifyEntryLayout = useCallback(() => {
+    cardLaidOutRef.current = true;
+    if (!entryPendingRef.current) return;
+
+    entryPendingRef.current = false;
+    if (entryFallbackRef.current !== null) {
+      clearTimeout(entryFallbackRef.current);
+      entryFallbackRef.current = null;
     }
 
-    coldSessionPendingRef.current = true;
-    coldFirstFrameRef.current = requestAnimationFrame(() => {
-      coldFirstFrameRef.current = null;
-      if (!coldSessionPendingRef.current) return;
-      coldSecondFrameRef.current = requestAnimationFrame(() => {
-        coldSecondFrameRef.current = null;
-        if (!coldSessionPendingRef.current) return;
-        coldSessionPendingRef.current = false;
-        coldOverlayWarmedRef.current = true;
-        setSession((value) => value + 1);
-      });
+    devEntryLog('layout');
+    // Layout only proves bounds. Hold one frame so the laid-out surface gets a
+    // paint before the spring moves it.
+    entryFrameRef.current = requestAnimationFrame(() => {
+      entryFrameRef.current = null;
+      devEntryLog('first frame after layout');
+      setSession((value) => value + 1);
     });
-  }, [cancelColdDefer, reduceMotion]);
+  }, []);
+
+  // Dev-only ordering probe: timestamp the first animated frame. `__DEV__` is
+  // false in production, so the prepare worklet stays a no-op there.
+  useAnimatedReaction(
+    () => (__DEV__ ? drop.value > 0 : false),
+    (positive, previous) => {
+      'worklet';
+      if (positive && previous !== true) {
+        runOnJS(devEntryLog)('first animated frame');
+      }
+    },
+  );
 
   const clearTimer = useCallback(() => {
     if (timer.current) {
@@ -130,6 +189,7 @@ const useNotificationTimeline = ({
         if (queuedNext) {
           enter(queuedNext);
         } else {
+          cardLaidOutRef.current = false;
           setIsVisible(false);
           setNotification(null);
         }
@@ -142,7 +202,7 @@ const useNotificationTimeline = ({
       exiting.current = false;
       setNotification(next);
       setIsVisible(true);
-      startSession();
+      startSession(cardLaidOutRef.current);
 
       cancelAnimation(drop);
       cancelAnimation(expand);
@@ -172,9 +232,12 @@ const useNotificationTimeline = ({
   );
 
   useEffect(() => {
-    if (session === 0) {
+    if (session === 0 || session === startedSessionRef.current) {
       return;
     }
+    // One entry animation per session. Incidental dependency churn must never
+    // restart a live drop mid-flight.
+    startedSessionRef.current = session;
 
     if (reduceMotion) {
       drop.value = withTiming(1, { duration: 200 });
@@ -220,6 +283,7 @@ const useNotificationTimeline = ({
     if (next) {
       enter(next);
     } else {
+      cardLaidOutRef.current = false;
       setNotification(null);
     }
 
@@ -229,8 +293,8 @@ const useNotificationTimeline = ({
   }, [clearTimer, enter]);
 
   const exit = useCallback(() => {
-    // A pending cold-mount session must never start the spring after a dismiss.
-    cancelColdDefer();
+    // A pending layout-gated session must never start the spring after a dismiss.
+    cancelEntry();
 
     if (!current.current || exiting.current) {
       return;
@@ -282,7 +346,7 @@ const useNotificationTimeline = ({
     timer.current = setTimeout(() => {
       settle();
     }, EXIT_DURATION_MS + EXIT_DROP_DELAY + 80);
-  }, [cancelColdDefer, clearTimer, dragY, drop, expand, reduceMotion, reveal, settle, tint]);
+  }, [cancelEntry, clearTimer, dragY, drop, expand, reduceMotion, reveal, settle, tint]);
 
   exitRef.current = exit;
 
@@ -344,10 +408,10 @@ const useNotificationTimeline = ({
     exit();
   }, [exit]);
 
-  // Unmount-only teardown: a pending cold-mount frame must never fire after
+  // Unmount-only teardown: a pending entry-gate timer must never fire after
   // the hook goes away. Kept separate from the animation-reset effect below so
-  // a re-render (or a new shared-value identity) cannot cancel a live warm-up.
-  useEffect(() => cancelColdDefer, [cancelColdDefer]);
+  // a re-render (or a new shared-value identity) cannot cancel a live gate.
+  useEffect(() => cancelEntry, [cancelEntry]);
 
   useEffect(() => {
     return () => {
@@ -376,6 +440,7 @@ const useNotificationTimeline = ({
     dismissAll,
     pause,
     resume,
+    notifyEntryLayout,
   };
 };
 

@@ -3,6 +3,8 @@ import { useDynamicNotifications } from '../../hooks/use-dynamic-notifications';
 import type { INotificationOverlay } from '../../interfaces/notification-overlay.interface';
 import { memo } from "react";
 import { StyleSheet, View } from "react-native";
+import { useSharedValue } from "react-native-reanimated";
+import { LiquidGlassRim } from '../../../LiquidGlassRim';
 import { Content } from "./content";
 import { Gooey } from "./gooey";
 
@@ -15,16 +17,39 @@ const Overlay: React.FC<INotificationOverlay> &
     | null => {
     const { layout, reduceMotion, isVisible, notification } = useDynamicNotifications();
 
-    if (!isVisible && !notification) {
-      return null;
-    }
+    // Keep the Skia chassis mounted while idle. If the first pill is the first
+    // mount, Metal surface creation and shader compile block the entry spring,
+    // so the droplet appears already part-way through its drop. Prewarming the
+    // canvas at app start makes every pill enter on a ready surface.
+    const hidden = !isVisible && !notification;
+
+    // The rim is a second Skia canvas with its own runtime-effect pipeline. It
+    // otherwise mounts with the first pill and pays its GPU pipeline cost in
+    // the same frame the drop spring starts. A parked reveal (0) keeps it
+    // static while it warms; the real rim then reuses the cached pipeline.
+    const warmReveal = useSharedValue(0);
 
     return (
       <View
-        pointerEvents="box-none"
-        style={[styles.overlay, { height: layout.canvasHeight }, style]}
+        testID="dynamic-notifications-overlay"
+        pointerEvents={hidden ? 'none' : 'box-none'}
+        accessibilityElementsHidden={hidden}
+        importantForAccessibility={hidden ? 'no-hide-descendants' : 'auto'}
+        style={[
+          styles.overlay,
+          { height: layout.canvasHeight, opacity: hidden ? 0 : 1 },
+          style,
+        ]}
       >
         {!reduceMotion && <Gooey />}
+        {hidden && !reduceMotion && (
+          <LiquidGlassRim
+            width={layout.cardWidth}
+            height={layout.cardHeight}
+            radius={layout.cardRadius}
+            reveal={warmReveal}
+          />
+        )}
         <Content />
       </View>
     );

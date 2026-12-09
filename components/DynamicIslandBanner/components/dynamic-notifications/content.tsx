@@ -38,6 +38,7 @@ const Content: React.FC<INotificationContent> &
       islandColor,
       reduceMotion,
       interactive,
+      notifyEntryLayout,
     } = useDynamicNotifications();
 
     const reduceTransparency = useReduceTransparency();
@@ -83,6 +84,7 @@ const Content: React.FC<INotificationContent> &
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
           pointerEvents={interactive && isVisible ? 'auto' : 'none'}
+          onLayout={notifyEntryLayout}
           accessibilityActions={[{ name: 'escape', label: 'Dismiss notification' }]}
           onAccessibilityAction={(event) => {
             if (event.nativeEvent.actionName === 'escape') {

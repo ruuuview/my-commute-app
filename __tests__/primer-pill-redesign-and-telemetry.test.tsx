@@ -261,6 +261,7 @@ describe('Primer Pill 2-Row Redesign, Reduce Transparency & Telemetry', () => {
         dismissAll: jest.fn(),
         pause: jest.fn(),
         resume: jest.fn(),
+        notifyEntryLayout: jest.fn(),
         isVisible: true,
         interactive: true,
         notification: {

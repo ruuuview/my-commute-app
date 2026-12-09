@@ -20,6 +20,8 @@ interface IDynamicNotificationsContext extends IDynamicNotificationsTheme {
   dismissAll: () => void;
   pause: () => void;
   resume: () => void;
+  /** Starts the entry spring after the pill card has laid out natively. */
+  notifyEntryLayout: () => void;
   isVisible: boolean;
   interactive: boolean;
   notification: IDynamicNotification | null;

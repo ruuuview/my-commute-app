@@ -44,6 +44,14 @@ const ENTER_SETTLE_MS = Math.max(
  */
 const ENTRY_LAYOUT_FALLBACK_MS = 400;
 
+/**
+ * Sub-pixel droplet used for the one-time surface warm. Rendering the chassis
+ * at a non-zero size compiles the Gooey blur/color-matrix graph and the glass
+ * material before the spring becomes visible. Visually this is a ~1pt dot at
+ * the island origin for two frames.
+ */
+const SURFACE_WARM_DROP = 0.02;
+
 const devNowMs = (): number =>
   typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
@@ -89,12 +97,15 @@ const useNotificationTimeline = ({
   // liquid rim gain real native bounds one or two frames later. Starting the
   // spring earlier makes the droplet blast out of the island before the pill
   // has painted. notifyEntryLayout() releases the spring once the card reports
-  // its real bounds; one further animation frame lets that laid-out card paint
-  // before motion starts. Warm replacements reuse the mounted card and spring
-  // immediately. The fallback only protects render paths that never lay out.
+  // its real bounds. The first card of the process also renders one sub-pixel
+  // droplet frame so the Gooey filter graph and glass material compile while
+  // invisible. Warm replacements reuse the mounted card and spring immediately.
+  // The fallback only protects render paths that never lay out.
   const entryPendingRef = useRef(false);
   const entryFallbackRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const entryFrameRef = useRef<number | null>(null);
+  const entryWarmFrameRef = useRef<number | null>(null);
+  const surfaceWarmedRef = useRef(false);
   const cardLaidOutRef = useRef(false);
   const startedSessionRef = useRef(0);
 
@@ -109,6 +120,10 @@ const useNotificationTimeline = ({
     if (entryFrameRef.current !== null) {
       cancelAnimationFrame(entryFrameRef.current);
       entryFrameRef.current = null;
+    }
+    if (entryWarmFrameRef.current !== null) {
+      cancelAnimationFrame(entryWarmFrameRef.current);
+      entryWarmFrameRef.current = null;
     }
   }, []);
 
@@ -152,23 +167,42 @@ const useNotificationTimeline = ({
     }
 
     devEntryLog('layout');
-    // Layout only proves bounds. Hold one frame so the laid-out surface gets a
-    // paint before the spring moves it.
+    if (!surfaceWarmedRef.current) {
+      // First card of the process: force one render at a sub-pixel non-zero
+      // size so the Gooey filter graph and glass material compile before the
+      // spring becomes visible. The canvas can be mounted at idle and still
+      // never render a droplet, which leaves this cost on the first pill.
+      drop.value = SURFACE_WARM_DROP;
+      entryFrameRef.current = requestAnimationFrame(() => {
+        entryFrameRef.current = null;
+        surfaceWarmedRef.current = true;
+        devEntryLog('surface warm frame');
+        entryWarmFrameRef.current = requestAnimationFrame(() => {
+          entryWarmFrameRef.current = null;
+          devEntryLog('spring after surface warm');
+          setSession((value) => value + 1);
+        });
+      });
+      return;
+    }
+
+    // Later mounts reuse warmed GPU/material pipelines. Hold one frame so the
+    // laid-out surface gets a paint before the spring moves it.
     entryFrameRef.current = requestAnimationFrame(() => {
       entryFrameRef.current = null;
       devEntryLog('first frame after layout');
       setSession((value) => value + 1);
     });
-  }, []);
+  }, [drop]);
 
-  // Dev-only ordering probe: timestamp the first animated frame. `__DEV__` is
-  // false in production, so the prepare worklet stays a no-op there.
+  // Dev-only ordering probe: timestamp the first frame with a non-zero drop.
+  // `__DEV__` is false in production, so the prepare worklet stays a no-op.
   useAnimatedReaction(
     () => (__DEV__ ? drop.value > 0 : false),
     (positive, previous) => {
       'worklet';
       if (positive && previous !== true) {
-        runOnJS(devEntryLog)('first animated frame');
+        runOnJS(devEntryLog)('first non-zero drop frame');
       }
     },
   );

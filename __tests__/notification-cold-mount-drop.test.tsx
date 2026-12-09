@@ -99,7 +99,7 @@ describe('Native-layout entry gate', () => {
     });
   };
 
-  it('holds the first spring until native layout, then one paint frame', async () => {
+  it('holds the first spring until native layout, surface warm, and a paint frame', async () => {
     const { result } = await renderHook(() =>
       useNotificationTimeline({ duration: null }),
     );
@@ -115,15 +115,21 @@ describe('Native-layout entry gate', () => {
     expect(result.current.notification?.id).toBe('cold-1');
     expect(entrySpringStarted(springSpy)).toBe(false);
 
-    // Layout arrives: schedule one frame, still no motion.
+    // Layout arrives: the chassis renders one sub-pixel frame first.
     await act(async () => {
       result.current.notifyEntryLayout();
     });
     expect(frames.size).toBe(1);
     expect(entrySpringStarted(springSpy)).toBe(false);
 
+    // Warm frame rendered: one more paint frame before motion.
+    await flushFrame();
+    expect(frames.size).toBe(1);
+    expect(entrySpringStarted(springSpy)).toBe(false);
+
     // Paint frame elapses: the entry drop springs to 1.
     await flushFrame();
+    expect(frames.size).toBe(0);
     expect(entrySpringStarted(springSpy)).toBe(true);
   });
 
@@ -158,6 +164,7 @@ describe('Native-layout entry gate', () => {
     await act(async () => {
       result.current.notifyEntryLayout();
     });
+    expect(frames.size).toBe(1);
     await flushFrame();
     expect(entrySpringStarted(springSpy)).toBe(true);
   });
@@ -173,6 +180,7 @@ describe('Native-layout entry gate', () => {
     await act(async () => {
       result.current.notifyEntryLayout();
     });
+    await flushFrame();
     await flushFrame();
 
     const springSpy = Reanimated.withSpring as jest.Mock;

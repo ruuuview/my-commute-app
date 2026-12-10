@@ -1,8 +1,6 @@
 // Vendored from rit3zh/expo-dynamic-notifications @ 5de059a (MIT License). Imports rewritten from @/ alias to relative paths.
 import { PALETTE } from '../../conf/palette';
 import {
-  CARD_HEIGHT,
-  CARD_RADIUS,
   GOO_BLUR_MAX,
   GOO_BLUR_MIN,
   GOO_GAIN,
@@ -11,7 +9,7 @@ import {
 } from '../../constants/notification.consts';
 import { DynamicNotificationsContext } from '../../context';
 import { buildNotificationGeometry } from '../../core/build-notification-geometry';
-import { getNotificationLayout } from '../../helpers';
+import { CARD_MAX_HEIGHT, getNotificationLayout } from '../../helpers';
 import { useNotificationTimeline } from '../../hooks/use-notification-timeline';
 import type { IDynamicNotifications } from '../../interfaces/dynamic-notifications.interface';
 import { clamp } from '../../logic/clamp.default';
@@ -61,12 +59,9 @@ const Root: React.FC<IDynamicNotifications> &
     const activeCardHeight = timeline.notification?.cardHeight;
     const effectiveCardHeight =
       activeCardHeight ??
-      (activeTier ? TIER_HEIGHT[activeTier] : (cardHeight ?? CARD_HEIGHT));
+      (activeTier ? TIER_HEIGHT[activeTier] : (cardHeight ?? CARD_MAX_HEIGHT));
     const effectiveCardRadius =
-      cardRadius ??
-      (activeCardHeight !== undefined || activeTier
-        ? tierRadius(effectiveCardHeight)
-        : CARD_RADIUS);
+      cardRadius ?? tierRadius(effectiveCardHeight);
 
     const layout = useMemo(
       () =>

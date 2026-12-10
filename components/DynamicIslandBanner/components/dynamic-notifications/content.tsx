@@ -1,5 +1,5 @@
 import React, { memo } from "react";
-import { StyleSheet } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { BlurView } from 'expo-blur';
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
@@ -64,30 +64,34 @@ const Content: React.FC<INotificationContent> &
       onResume: resume,
     });
 
-    if (!notification) {
-      return null;
-    }
-
-    const accessibilityLabel = `${notification.title}${
-      notification.message ? `. ${notification.message}` : ''
-    }${notification.actionLabel ? `. ${notification.actionLabel}` : ''}`;
-    const accessibilityHint =
-      notification.onPress || notification.actionLabel
+    const hasNotification = notification !== null;
+    const accessibilityLabel = notification
+      ? `${notification.title}${
+          notification.message ? `. ${notification.message}` : ''
+        }${notification.actionLabel ? `. ${notification.actionLabel}` : ''}`
+      : undefined;
+    const accessibilityHint = notification
+      ? notification.onPress || notification.actionLabel
         ? 'Double-tap to activate, or swipe up to dismiss'
-        : 'Swipe up to dismiss';
+        : 'Swipe up to dismiss'
+      : undefined;
 
     return (
       <GestureDetector gesture={gesture}>
         <Animated.View
-          accessible
-          accessibilityRole="alert"
+          testID="dynamic-notifications-content"
+          accessible={hasNotification}
+          accessibilityRole={hasNotification ? 'alert' : undefined}
           accessibilityLabel={accessibilityLabel}
           accessibilityHint={accessibilityHint}
+          accessibilityElementsHidden={!hasNotification}
+          importantForAccessibility={hasNotification ? 'auto' : 'no-hide-descendants'}
           pointerEvents={interactive && isVisible ? 'auto' : 'none'}
-          onLayout={notifyEntryLayout}
-          accessibilityActions={[{ name: 'escape', label: 'Dismiss notification' }]}
+          accessibilityActions={
+            hasNotification ? [{ name: 'escape', label: 'Dismiss notification' }] : undefined
+          }
           onAccessibilityAction={(event) => {
-            if (event.nativeEvent.actionName === 'escape') {
+            if (hasNotification && event.nativeEvent.actionName === 'escape') {
               dismiss();
             }
           }}
@@ -99,6 +103,7 @@ const Content: React.FC<INotificationContent> &
               width: layout.cardWidth,
               height: layout.cardHeight,
             },
+            !hasNotification && styles.idleHidden,
             s.card,
             style,
           ]}
@@ -156,11 +161,19 @@ const Content: React.FC<INotificationContent> &
               s.body,
             ]}
           >
-            {notification.render ? (
-              notification.render(notification)
-            ) : (
-              <NotificationBody notification={notification} />
-            )}
+            {notification ? (
+              <View
+                testID="dynamic-notifications-body-slot"
+                style={styles.bodySlot}
+                onLayout={notifyEntryLayout}
+              >
+                {notification.render ? (
+                  notification.render(notification)
+                ) : (
+                  <NotificationBody notification={notification} />
+                )}
+              </View>
+            ) : null}
             <LiquidGlassRim
               width={layout.cardWidth}
               height={layout.cardHeight}
@@ -179,6 +192,13 @@ const styles = StyleSheet.create({
   box: {
     position: 'absolute',
     backgroundColor: 'transparent',
+  },
+  idleHidden: {
+    opacity: 0,
+  },
+  bodySlot: {
+    width: '100%',
+    height: '100%',
   },
   surface: {
     position: 'absolute',

@@ -8,6 +8,7 @@ import SettingsScreen from '../app/settings';
 import { ProStatusCard } from '../components/ProStatusCard';
 import { GLASS } from '../theme/colors';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
+import { usePermissionOrchestrator } from '../store/permissionOrchestrator';
 import * as useReduceTransparencyModule from '../hooks/useReduceTransparency';
 
 jest.mock('react-native-safe-area-context', () => ({
@@ -103,6 +104,15 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(useReduceTransparencyModule, 'useReduceTransparency').mockReturnValue(false);
+
+    usePermissionOrchestrator.setState({
+      permissions: {
+        locationWhenInUse: { decision: 'not_asked', lastAskedAt: null, askCount: 0, osBlocked: false },
+        locationAlways: { decision: 'not_asked', lastAskedAt: null, askCount: 0, osBlocked: false },
+        notifications: { decision: 'not_asked', lastAskedAt: null, askCount: 0, osBlocked: false },
+        calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0, osBlocked: false },
+      },
+    });
 
     useUserPreferencesStore.setState({
       pinnedStations: [
@@ -272,5 +282,89 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
     expect(bodyStyle.borderColor).toBe('rgba(255, 255, 255, 0.20)');
     expect(borderOverlayStyle.borderColor).toBe('rgba(255, 255, 255, 0.20)');
     expect(JSON.stringify(screen.toJSON())).not.toContain('BlurView');
+  });
+
+  test('does NOT render loc_blocked before Always location has been asked or rejected (undetermined)', async () => {
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: true,
+      status: 'granted',
+      canAskAgain: true,
+    });
+    (ExpoLocation.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'undetermined',
+      canAskAgain: true,
+    });
+    (ExpoLocation.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'undetermined',
+      canAskAgain: true,
+    });
+
+    const screen = await render(<SettingsScreen />);
+    await waitFor(() => {
+      expect(ExpoLocation.getBackgroundPermissionsAsync).toHaveBeenCalled();
+    });
+    await act(async () => {});
+
+    expect(screen.queryByText('Nearby detection needs Always location')).toBeNull();
+    expect(screen.queryByTestId('settings-attention-card')).toBeNull();
+  });
+
+  test('renders loc_blocked when user was asked and stuck on While Using (locationAlways denied)', async () => {
+    usePermissionOrchestrator.setState({
+      permissions: {
+        locationWhenInUse: { decision: 'granted', lastAskedAt: 1, askCount: 1, osBlocked: false },
+        locationAlways: { decision: 'denied', lastAskedAt: 1, askCount: 1, osBlocked: false },
+        notifications: { decision: 'granted', lastAskedAt: 1, askCount: 1, osBlocked: false },
+        calendar: { decision: 'not_asked', lastAskedAt: null, askCount: 0, osBlocked: false },
+      },
+    });
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: true,
+      status: 'granted',
+      canAskAgain: true,
+    });
+    (ExpoLocation.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: true,
+      status: 'granted',
+      canAskAgain: true,
+    });
+    (ExpoLocation.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'undetermined',
+      canAskAgain: true,
+    });
+
+    const screen = await render(<SettingsScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('Nearby detection needs Always location')).toBeTruthy();
+    });
+  });
+
+  test('shows only notification blocked card when both notifications and location are rejected', async () => {
+    (Notifications.getPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'denied',
+      canAskAgain: false,
+    });
+    (ExpoLocation.getForegroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'denied',
+      canAskAgain: false,
+    });
+    (ExpoLocation.getBackgroundPermissionsAsync as jest.Mock).mockResolvedValue({
+      granted: false,
+      status: 'denied',
+      canAskAgain: false,
+    });
+
+    const screen = await render(<SettingsScreen />);
+    await waitFor(() => {
+      expect(screen.getByText('Disruption alerts are blocked')).toBeTruthy();
+    });
+    await act(async () => {});
+
+    expect(screen.queryByText('Nearby detection needs Always location')).toBeNull();
   });
 });

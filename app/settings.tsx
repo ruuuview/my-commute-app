@@ -126,6 +126,11 @@ export default function SettingsScreen() {
     }))
   );
 
+  const locationAlwaysEntry = usePermissionOrchestrator((s) => s.permissions.locationAlways);
+  const isLocationAlwaysRejectedOrBlocked = Boolean(
+    locationAlwaysEntry?.decision === 'denied' || locationAlwaysEntry?.osBlocked === true
+  );
+
   // ── Shush Mode & Time Sensitive Status ───────────────────────────
   useEffect(() => {
     void (async () => {
@@ -458,8 +463,8 @@ export default function SettingsScreen() {
         onPress: handleRequestNotificationPermission,
       };
     }
-    // Priority 2: Location Blocked (Corridor set, but Always not granted)
-    if (hasHomeOrWork && !osLocationAlwaysGranted) {
+    // Priority 2: Location Blocked (Corridor set, Always not granted, and already rejected/blocked)
+    if (hasHomeOrWork && !osLocationAlwaysGranted && isLocationAlwaysRejectedOrBlocked) {
       return {
         id: 'loc_blocked',
         icon: <Warning size={20} color="#FFA500" weight="bold" />,
@@ -489,6 +494,7 @@ export default function SettingsScreen() {
     handleRequestNotificationPermission,
     locationGranted,
     osLocationAlwaysGranted,
+    isLocationAlwaysRejectedOrBlocked,
     hasHomeOrWork,
   ]);
 

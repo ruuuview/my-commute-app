@@ -454,6 +454,7 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
             return { remove: jest.fn() };
           }
         ),
+        addActivityUpdateListener: jest.fn(() => ({ remove: jest.fn() })),
         getPushToStartToken: jest.fn().mockResolvedValue(null),
         getActiveLiveActivityTokens: jest.fn().mockResolvedValue(overrides?.activeTokens ?? []),
       };

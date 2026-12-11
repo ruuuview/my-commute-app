@@ -102,7 +102,7 @@ describe('Release A: journey and Shush Live Activity card isolation', () => {
     expect(backgroundStorage.getString('commute_journey_id')).toBe(first!.journeyId);
   });
 
-  it('clears the persisted commute journey id on end()', async () => {
+  it('clears the persisted commute journey id on journey end()', async () => {
     backgroundStorage.set('commute_journey_id', 'j_test_seed');
     seedFreshTier2Cache('940GZZLUKSX', 'victoria');
 
@@ -114,6 +114,18 @@ describe('Release A: journey and Shush Live Activity card isolation', () => {
     expect(next!.journeyId).not.toBe('j_test_seed');
   });
 
+  it('ends a Shush preview without clearing the journey session id', async () => {
+    backgroundStorage.set('commute_journey_id', 'j_live_journey');
+
+    await LiveActivityService.end('demo_timeout', 'shush');
+
+    expect(backgroundStorage.getString('commute_journey_id')).toBe('j_live_journey');
+    const bridge = jest.requireMock('../modules/my-commute-live-activity') as {
+      default: { endCommuteActivity: jest.Mock };
+    };
+    expect(bridge.default.endCommuteActivity).toHaveBeenCalledWith('shush');
+  });
+
   it('starts only the same card family and never tears down a Shush card', () => {
     const startSection = swiftSection(
       'AsyncFunction("startCommuteActivity")',
@@ -123,29 +135,77 @@ describe('Release A: journey and Shush Live Activity card isolation', () => {
     expect(startSection).toContain('sameCardFamily');
     expect(startSection).toContain('isShushDisruptionActivity(oldActivity)');
     expect(startSection).toContain('guard sameCardFamily else { continue }');
+    expect(startSection).toContain('if !isShushPayload {');
     expect(startSection).not.toContain('// 1. Singleton Enforce: Atomic teardown of all pre-existing Live Activities');
   });
 
-  it('updates only the journey card and ignores Shush cards', () => {
+  it('updates the journey card that matches the payload journeyId, not just the first non-Shush card', () => {
     const updateSection = swiftSection(
       'AsyncFunction("updateCommuteActivity")',
       'AsyncFunction("endCommuteActivity")'
     );
 
-    expect(updateSection).toContain(
-      'first(where: { !Self.isShushDisruptionActivity($0) })'
-    );
+    expect(updateSection).toContain('targetJourneyId');
+    expect(updateSection).toContain('$0.attributes.journeyId == targetJourneyId');
+    expect(updateSection).toContain('$0.attributes.stationId == targetStationId');
     expect(updateSection).not.toContain('activities.first else { return }');
   });
 
-  it('ends only journey cards and leaves Shush cards running', () => {
+  it('ends only the requested card family and leaves the other running', () => {
     const endSection = swiftSection(
       'AsyncFunction("endCommuteActivity")',
       'AsyncFunction("isActivityActive")'
     );
 
-    expect(endSection).toMatch(/filter\s*\{\s*!Self\.isShushDisruptionActivity\(\$0\)/);
-    expect(endSection).not.toMatch(/let activities = Activity<MyCommuteLiveActivityAttributes>\.activities\s*\n\s*let finalState/);
+    expect(endSection).toContain('(cardKind: String?)');
+    expect(endSection).toContain('isShushScope');
+    expect(endSection).toMatch(/return isShushScope \? isShush : !isShush/);
+    expect(endSection).toContain('if !isShushScope {');
+  });
+
+  it('reports isActivityActive only for journey cards', () => {
+    const activeSection = swiftSection(
+      'AsyncFunction("isActivityActive")',
+      'AsyncFunction("areActivitiesEnabled")'
+    );
+
+    expect(activeSection).toMatch(/contains\s*\{\s*!Self\.isShushDisruptionActivity\(\$0\)/);
+  });
+
+  it('auto-dissolves a Shush preview through the Shush end scope', async () => {
+    jest.useFakeTimers();
+    try {
+      const bridge = jest.requireMock('../modules/my-commute-live-activity') as {
+        default: {
+          startCommuteActivity: jest.Mock;
+          endCommuteActivity: jest.Mock;
+        };
+      };
+      bridge.default.startCommuteActivity.mockResolvedValue('preview-shush-1');
+      bridge.default.endCommuteActivity.mockClear();
+
+      await LiveActivityService.startPreviewActivity({ isDisruption: true, durationSeconds: 45 });
+
+      expect(bridge.default.startCommuteActivity).toHaveBeenCalledWith(
+        expect.objectContaining({ cardKind: 'shush' })
+      );
+
+      jest.advanceTimersByTime(45_000);
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(bridge.default.endCommuteActivity).toHaveBeenCalledWith('shush');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('auto-dissolves the Shush demo with the Shush card scope', () => {
+    const service = read(servicePath);
+    expect(service).toContain("this.previewCardKind = isDisruption ? 'shush' : 'journey'");
+    expect(service).toContain("this.end('demo_timeout', this.previewCardKind)");
+    expect(service).toContain("this.end('manual_preview_stop', this.previewCardKind)");
+    expect(service).toContain('await nativeModule.endCommuteActivity(cardKind)');
   });
 
   it('select/endpoint/route Intents target journey cards only', () => {

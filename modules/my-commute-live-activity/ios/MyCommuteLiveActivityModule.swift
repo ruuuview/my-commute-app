@@ -78,6 +78,7 @@ public class MyCommuteLiveActivityModule: Module {
       let lineId = payload["lineId"] as? String ?? ""
       let lineName = payload["lineName"] as? String ?? ""
       let cardKind = payload["cardKind"] as? String
+      let isShushPayload = cardKind == "shush"
 
       let attrs = MyCommuteLiveActivityAttributes(
         journeyId: journeyId,
@@ -90,7 +91,9 @@ public class MyCommuteLiveActivityModule: Module {
       )
 
       let state = Self.state(from: payload)
-      self.writeMirror(payload)
+      if !isShushPayload {
+        self.writeMirror(payload)
+      }
 
       do {
         let staleTimeout = TimeInterval(state.segmentMaxDuration > 0 ? state.segmentMaxDuration : 900)
@@ -125,7 +128,14 @@ public class MyCommuteLiveActivityModule: Module {
       self.writeMirror(payload)
 
       let activities = Activity<MyCommuteLiveActivityAttributes>.activities
-      guard let activity = activities.first(where: { !Self.isShushDisruptionActivity($0) }) else { return }
+      let targetJourneyId = payload["journeyId"] as? String
+      let targetStationId = payload["stationId"] as? String
+      let journeyActivities = activities.filter { !Self.isShushDisruptionActivity($0) }
+      let activity =
+        journeyActivities.first(where: { $0.attributes.journeyId == targetJourneyId })
+        ?? journeyActivities.first(where: { $0.attributes.stationId == targetStationId })
+        ?? journeyActivities.first
+      guard let activity else { return }
 
       let previousTier = activity.content.state.severityTier
       let currentTier = state.severityTier
@@ -165,12 +175,16 @@ public class MyCommuteLiveActivityModule: Module {
       }
     }
 
-    AsyncFunction("endCommuteActivity") { () -> Void in
+    AsyncFunction("endCommuteActivity") { (cardKind: String?) -> Void in
       guard #available(iOS 16.2, *) else { return }
-      // End journey cards only. Shush disruption cards belong to the
-      // push-to-start lifecycle and must survive a commute session end.
-      let activities = Activity<MyCommuteLiveActivityAttributes>.activities.filter {
-        !Self.isShushDisruptionActivity($0)
+      // Family-scoped teardown. Default keeps commute-session semantics and
+      // ends journey cards only, so Shush disruption cards survive. The dev
+      // preview passes "shush" so its 45s auto-dissolve actually dismisses it.
+      let scope = cardKind ?? "journey"
+      let isShushScope = scope == "shush"
+      let activities = Activity<MyCommuteLiveActivityAttributes>.activities.filter { activity in
+        let isShush = Self.isShushDisruptionActivity(activity)
+        return isShushScope ? isShush : !isShush
       }
       let finalState = activities.first?.content.state
       let content = ActivityContent(
@@ -184,12 +198,18 @@ public class MyCommuteLiveActivityModule: Module {
           await activity.end(content, dismissalPolicy: .immediate)
         }
       }
-      self.clearMirror()
+      if !isShushScope {
+        self.clearMirror()
+      }
     }
 
     AsyncFunction("isActivityActive") { () -> Bool in
       guard #available(iOS 16.2, *) else { return false }
-      return !Activity<MyCommuteLiveActivityAttributes>.activities.isEmpty
+      // A Shush disruption card is not a commute session. Reporting it as one
+      // makes SessionManager skip/override journey updates.
+      return Activity<MyCommuteLiveActivityAttributes>.activities.contains {
+        !Self.isShushDisruptionActivity($0)
+      }
     }
 
     AsyncFunction("areActivitiesEnabled") { () -> Bool in

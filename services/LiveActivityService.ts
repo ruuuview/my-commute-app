@@ -1192,6 +1192,7 @@ export class LiveActivityService {
   }
 
   private static previewTimeout: ReturnType<typeof setTimeout> | null = null;
+  private static previewCardKind: 'journey' | 'shush' = 'journey';
 
   /**
    * 1-Tap Preview trigger for instant on-device testing of Dynamic Island & Lock Screen Live Activity.
@@ -1222,6 +1223,7 @@ export class LiveActivityService {
     }
 
     const isDisruption = opts?.isDisruption ?? true;
+    this.previewCardKind = isDisruption ? 'shush' : 'journey';
     const lineId = opts?.lineId || (isDisruption ? 'victoria' : 'northern');
     const lineName = opts?.lineName || (isDisruption ? 'Victoria' : 'Northern');
     const duration = opts?.durationSeconds ?? 45;
@@ -1311,7 +1313,7 @@ export class LiveActivityService {
 
       // Precise auto-dissolve timer (default 45s for Shush Disruption Flash)
       this.previewTimeout = setTimeout(() => {
-        void this.end('demo_timeout');
+        void this.end('demo_timeout', this.previewCardKind);
         this.previewTimeout = null;
       }, duration * 1000);
 
@@ -1327,7 +1329,8 @@ export class LiveActivityService {
       clearTimeout(this.previewTimeout);
       this.previewTimeout = null;
     }
-    await this.end('manual_preview_stop');
+    await this.end('manual_preview_stop', this.previewCardKind);
+    this.previewCardKind = 'journey';
   }
 
 
@@ -1401,20 +1404,22 @@ export class LiveActivityService {
     await this.end('manual_sim_stop');
   }
 
-  static async end(reason = 'destination_reached'): Promise<void> {
+  static async end(reason = 'destination_reached', cardKind: 'journey' | 'shush' = 'journey'): Promise<void> {
     if (Platform.OS !== 'ios') return;
     const nativeModule = getLiveActivityModule();
     if (!nativeModule || typeof nativeModule.endCommuteActivity !== 'function') {
       return;
     }
     try {
-      await nativeModule.endCommuteActivity();
-      console.log(`[LiveActivityService] Ended activity. Reason: ${reason}`);
+      await nativeModule.endCommuteActivity(cardKind);
+      console.log(`[LiveActivityService] Ended ${cardKind} activity. Reason: ${reason}`);
       track('shush_session_ended', { reason });
     } catch (e) {
       console.error('[LiveActivityService] Failed to end activity:', e);
     } finally {
-      backgroundStorage.remove('commute_journey_id');
+      if (cardKind === 'journey') {
+        backgroundStorage.remove('commute_journey_id');
+      }
     }
   }
 

@@ -14,6 +14,7 @@ jest.mock('../modules/my-commute-live-activity', () => ({
   default: {},
   addPushToStartListener: jest.fn(() => ({ remove: jest.fn() })),
   addLiveActivityPushTokenListener: jest.fn(() => ({ remove: jest.fn() })),
+  addActivityUpdateListener: jest.fn(() => ({ remove: jest.fn() })),
   getPushToStartToken: jest.fn().mockResolvedValue(null),
 }));
 

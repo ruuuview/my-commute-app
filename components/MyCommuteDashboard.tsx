@@ -93,6 +93,34 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
 
 const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
 
+export function buildWidgetCustomStatuses(
+  selectedLines: string[],
+  freshLines: { id?: string; name?: string; status?: string; status_severity?: number }[]
+): { id: string; name: string; status: string; severity: number }[] {
+  return selectedLines
+    .map((id: string) => {
+      const norm = normaliseLineId(id).cleanLineId;
+      const lineObj = freshLines.find(
+        (l) => normaliseLineId(String(l?.id ?? '')).cleanLineId === norm
+      );
+      // Never fabricate a 'Good service' snapshot for an unresolved line.
+      // Omit it so the widget falls back to its own live fetch.
+      if (!lineObj || typeof lineObj.status !== 'string' || lineObj.status.trim().length === 0) {
+        return null;
+      }
+      return {
+        id: norm,
+        name: lineObj.name || tflCapitalise(id),
+        status: lineObj.status,
+        severity: lineObj.status_severity ?? 10,
+      };
+    })
+    .filter(
+      (entry): entry is { id: string; name: string; status: string; severity: number } =>
+        entry !== null
+    );
+}
+
 // ─── Types ────────────────────────────────────────────────────────
 export type Severity = 'severe' | 'minor' | 'good' | 'offline' | 'suspended' | 'unknown';
 
@@ -471,7 +499,10 @@ export function MyCommuteDashboard() {
 
   const fetchData = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`, { signal });
+      const response = await fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`, {
+        signal,
+        cache: 'no-store',
+      });
       if (!response.ok) {
         return { status: response.status };
       }
@@ -530,28 +561,7 @@ export function MyCommuteDashboard() {
 
       // Sync fresh line statuses to WidgetKit AppGroup cache
       if (Platform.OS === 'ios' && selectedLines && selectedLines.length > 0) {
-        const customStatuses = selectedLines
-          .map((id: string) => {
-            const norm = normaliseLineId(id).cleanLineId;
-            const lineObj = freshLines.find(
-              (l: any) => normaliseLineId(String(l?.id ?? '')).cleanLineId === norm
-            );
-            // Never fabricate a 'Good service' snapshot for an unresolved line.
-            // Omit it so the widget falls back to its own live fetch.
-            if (!lineObj || typeof lineObj.status !== 'string' || lineObj.status.trim().length === 0) {
-              return null;
-            }
-            return {
-              id: norm,
-              name: lineObj.name || tflCapitalise(id),
-              status: lineObj.status,
-              severity: lineObj.status_severity ?? 10,
-            };
-          })
-          .filter(
-            (entry): entry is { id: string; name: string; status: string; severity: number } =>
-              entry !== null
-          );
+        const customStatuses = buildWidgetCustomStatuses(selectedLines, freshLines);
         void LiveActivityService.syncWidgetCache(selectedLines, customStatuses);
       }
 

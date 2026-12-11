@@ -3,7 +3,6 @@ import * as TaskManager from 'expo-task-manager';
 import * as BackgroundFetch from 'expo-background-fetch';
 import * as Location from 'expo-location';
 import { createMMKV } from 'react-native-mmkv';
-import MyCommuteLiveActivityModule from '../modules/my-commute-live-activity';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { APP_CONFIG } from '../config/app.config';
 import { SessionManager, GEOFENCE_CONFIG } from './SessionManager';
@@ -16,6 +15,7 @@ import {
   presentServiceImprovingNotification,
 } from './notifications/dispatch';
 import { isLineId } from './notifications/payload';
+import { normaliseLineId } from '../utils/normaliseLineId';
 import { scheduleCalendarCommuteAlerts } from './calendarScheduler';
 
 const BACKGROUND_FETCH_TASK = 'background-fetch-task';
@@ -122,6 +122,7 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
     const response = await fetchWithTimeout(`${APP_CONFIG.BACKEND_URL}/api/lines`, {
       method: 'GET',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
       timeoutMs: 10000,
     }).catch(err => {
       console.log('❌ Background Fetch network error:', err);
@@ -140,7 +141,7 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
     const fetchedLinesMap: Record<string, any> = {};
     lines.forEach((line: any) => {
       if (typeof line?.id === 'string') {
-        fetchedLinesMap[line.id.toLowerCase()] = line;
+        fetchedLinesMap[normaliseLineId(line.id).cleanLineId] = line;
       }
     });
 
@@ -150,13 +151,14 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
 
     // 4. Check status changes for user's selected lines
     for (const rawLineId of selectedLines) {
-      const lineId = rawLineId.toLowerCase();
+      const lineId = normaliseLineId(rawLineId).cleanLineId;
       let lineData = fetchedLinesMap[lineId];
 
       if (lineId === 'overground') {
         const OVERGROUND_BRANCH_IDS = ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush'];
         let worstBranchData: any = null;
         let worstBranchSeverity = 10;
+        let worstBranchRank = -1;
 
         OVERGROUND_BRANCH_IDS.forEach(branchId => {
           const branchData = fetchedLinesMap[branchId];
@@ -176,7 +178,9 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
                 branchSeverity = 9; // minor
               }
             }
-            if (getSeverityRank(branchSeverity, statusText) > getSeverityRank(worstBranchSeverity)) {
+            const branchRank = getSeverityRank(branchSeverity, statusText);
+            if (branchRank > worstBranchRank) {
+              worstBranchRank = branchRank;
               worstBranchSeverity = branchSeverity;
               worstBranchData = branchData;
             }
@@ -188,6 +192,9 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
           lineData = {
             ...originalOverground,
             status: worstBranchData.status,
+            status_severity: typeof worstBranchData.status_severity === 'number'
+              ? worstBranchData.status_severity
+              : worstBranchSeverity,
             reason: worstBranchData.reason,
             id: 'overground',
           };
@@ -324,12 +331,8 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
     // 5. Bridge latest status of selected lines directly to iOS Shared Group (UserDefaults)
     if (Platform.OS === 'ios' && selectedLinesData.length > 0) {
       try {
-        const linesPayload = selectedLinesData.map((line: any) => ({ id: line.id, name: line.name }));
         await Promise.race([
-          MyCommuteLiveActivityModule.syncWidgetCache(
-            JSON.stringify(linesPayload),
-            JSON.stringify(selectedLinesData)
-          ),
+          LiveActivityService.syncWidgetCache(selectedLines, selectedLinesData),
           new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Widget bridge timeout')), 5000)),
         ]);
         console.log('✅ Background Fetch bridged statuses successfully.');

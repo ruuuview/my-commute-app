@@ -184,7 +184,8 @@ const MAX_CACHE_AGE_MS = 5 * 60 * 1000; // 5 minutes
 export class LiveActivityService {
   private static activeAbortController: AbortController | null = null;
   private static lastDisruptedAtByLine: Record<string, number> = {};
-  private static lastWidgetSyncAt = 0;
+  private static lastWidgetLinesSyncAt = 0;
+  private static lastWidgetStatusesSyncAt = 0;
   private static readonly WIDGET_RELOAD_DEBOUNCE_MS = 30_000;
   private static lastUpdatePayloadHashByCard: Record<string, string> = {};
   private static lastUpdateTimeByCard: Record<string, number> = {};
@@ -1154,7 +1155,14 @@ export class LiveActivityService {
     }
 
     const now = Date.now();
-    if (now - this.lastWidgetSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
+    const hasCustomStatuses = Boolean(customStatuses && customStatuses.length > 0);
+    // Lines-only writes (e.g. store hydration / selection changes) must never
+    // suppress a subsequent real-status snapshot within the 30s window.
+    if (hasCustomStatuses) {
+      if (now - this.lastWidgetStatusesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
+        return;
+      }
+    } else if (now - this.lastWidgetLinesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
       return;
     }
 
@@ -1200,7 +1208,11 @@ export class LiveActivityService {
       await nativeModule.syncWidgetCache(linesJson, statusesJson);
       // Only a successful native write earns the debounce window; a failed or
       // malformed call must not block the next real sync for 30 seconds.
-      this.lastWidgetSyncAt = now;
+      if (statusesJson) {
+        this.lastWidgetStatusesSyncAt = now;
+      } else {
+        this.lastWidgetLinesSyncAt = now;
+      }
       console.log('[LiveActivityService] Synced widget pre-warmed snapshot cache.');
     } catch (e) {
       console.error('[LiveActivityService] syncWidgetCache failed:', e);
@@ -1552,6 +1564,8 @@ export class LiveActivityService {
     this.lastUpdatePayloadHashByCard = {};
     this.lastUpdateTimeByCard = {};
     this.lastSentTierByLine = {};
+    this.lastWidgetLinesSyncAt = 0;
+    this.lastWidgetStatusesSyncAt = 0;
     this.cachedDeviceIdentity = null;
   }
 

@@ -23,7 +23,7 @@ export function prefetchLineStatuses(): Promise<void> {
   inFlightLinePrefetch = (async () => {
     try {
       // Warm Vercel serverless backend in parallel without blocking TfL status fetch
-      void fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`).catch(() => {});
+      void fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`, { cache: 'no-store' }).catch(() => {});
 
       const res = await fetch(
         'https://api.tfl.gov.uk/Line/Mode/tube,dlr,overground,elizabeth-line/Status'

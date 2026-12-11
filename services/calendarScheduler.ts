@@ -145,7 +145,7 @@ export async function scheduleCalendarCommuteAlerts(): Promise<{ scheduledCount:
         }
       }
 
-      let travelTimeMinutes = 30; // default fallback duration
+      let travelTimeMinutes: number | null = null;
       let isDurationResolved = false;
 
       if (matchedStation) {
@@ -203,6 +203,11 @@ export async function scheduleCalendarCommuteAlerts(): Promise<{ scheduledCount:
             }
           }
         }
+      }
+
+      if (!isDurationResolved || travelTimeMinutes === null) {
+        console.log(`Skipping calendar alert for "${event.title}" — live duration unavailable.`);
+        continue;
       }
 
       // 6. Calculate times and schedule

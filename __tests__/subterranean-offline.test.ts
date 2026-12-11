@@ -64,7 +64,7 @@ describe('Subterranean Offline Transit & Exit Architecture', () => {
   describe('Dual-Engine Live Activity: Offline Tunnel Tracking', () => {
     it('sets tunnelState to offline and calculates physical delay when ETA is stale', () => {
       const nowUnix = Math.floor(Date.now() / 1000);
-      // Journey started 20 minutes ago (typical leg baseline is 12 min -> 8 min delay)
+      // Journey started 20 minutes ago against cached 12m baseline -> 8m overrun delay
       const sessionStartTime = nowUnix - 20 * 60;
 
       backgroundStorage.set('commute_origin_id', '940GZZLUCTN');
@@ -72,6 +72,10 @@ describe('Subterranean Offline Transit & Exit Architecture', () => {
       backgroundStorage.set('commute_line_id', 'northern');
       backgroundStorage.set('commute_phase', 'in_transit');
       backgroundStorage.set('commute_session_start_time', sessionStartTime);
+      backgroundStorage.set(
+        'journey_durations_940GZZLUCTN_940GZZLUHPD',
+        JSON.stringify({ standardMinutes: 12, liveMinutes: 12, updatedAt: Date.now() })
+      );
       // Stale ETA from 3 minutes ago
       backgroundStorage.set('commute_next_station_eta_timestamp', nowUnix - 180);
 

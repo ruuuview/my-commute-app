@@ -42,6 +42,7 @@ import { track } from './analyticsService';
 import { APP_CONFIG } from '../config/app.config';
 import { ensureDeviceIdentity } from './deviceIdentity';
 import { formatDisruptionNotificationBody } from './notifications/disruptionCopy';
+import { getCachedJourneyDurations } from './liveJourneyService';
 
 // Lazy require to eliminate circular dependency cycle with userPreferencesStore (AGENTS.md / startup performance)
 function getUserPreferencesStore(): typeof import('../store/userPreferencesStore').useUserPreferencesStore {
@@ -726,19 +727,29 @@ export class LiveActivityService {
         });
       }
     }
+    const destId = backgroundStorage.getString('commute_destination_id');
+    const branchKnown = !!destId;
+    const cachedDurations = getCachedJourneyDurations(stationId, destId);
+    const standardMinutes = cachedDurations?.standardMinutes ?? null;
+    const liveMinutes = cachedDurations?.liveMinutes ?? null;
     const nowUnix = Math.floor(Date.now() / 1000);
-    const estimatedTransitSec = 12 * 60; // 12m typical leg baseline
-    const etaTimestamp = nowUnix + arrivals[0].timeToStationSeconds + estimatedTransitSec;
-    const delayMinutes = isDisrupted ? (severityTier === 3 ? 20 : severityTier === 2 ? 10 : 4) : 0;
-    const etaDelta = delayMinutes > 0 ? `+${delayMinutes}m` : 'On time';
+    const estimatedTransitSec = standardMinutes != null ? Math.round(standardMinutes * 60) : null;
+    const etaDurationSec =
+      liveMinutes != null
+        ? Math.round(liveMinutes * 60)
+        : estimatedTransitSec ?? 0;
+    const etaTimestamp = nowUnix + arrivals[0].timeToStationSeconds + etaDurationSec;
+    const delayMinutes =
+      standardMinutes != null && liveMinutes != null
+        ? Math.max(0, Math.round(liveMinutes - standardMinutes))
+        : 0;
+    const etaDelta = delayMinutes > 0 ? `+${delayMinutes}m` : isDisrupted ? 'N/A' : 'On time';
 
     // Delay Repay Eligibility: Live Activity strictly displays transit tracking (Rule 16: Refund drafts live exclusively on Refund Radar page)
     const delayRepayEligible = false;
     const estimatedFare = null;
 
     // Branch known when the session has resolved a destination (Priority 1-3).
-    const destId = backgroundStorage.getString('commute_destination_id');
-    const branchKnown = !!destId;
     const stationJourneyKey = `commute_journey_id:${stationId}`;
     let journeyId = backgroundStorage.getString(stationJourneyKey);
     if (!journeyId) {
@@ -860,13 +871,11 @@ export class LiveActivityService {
       if (diffSec < -120) {
         isStaleEta = true;
       }
-    } else if (phase === 'in_transit') {
-      nextStationEtaMinutes = 2;
     }
 
-    // Physical delay accumulation: If in-transit elapsed time exceeds baseline, accumulate physical delay minutes
+    // Physical delay accumulation: If in-transit elapsed time exceeds verified baseline, accumulate physical delay minutes
     let effectiveDelayMinutes = delayMinutes;
-    if (phase === 'in_transit' && sessionStartTime > 0) {
+    if (phase === 'in_transit' && sessionStartTime > 0 && estimatedTransitSec !== null) {
       const elapsedSec = nowUnix - sessionStartTime;
       if (elapsedSec > estimatedTransitSec) {
         const physicalDelay = Math.max(0, Math.round((elapsedSec - estimatedTransitSec) / 60));

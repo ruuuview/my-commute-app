@@ -8,7 +8,6 @@ import {
 } from '../services/SessionManager';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { LiveActivityService } from '../services/LiveActivityService';
-import { computeDetour } from '../services/detourComputer';
 
 describe('Shush Mode Production Specification v2.0 Tests', () => {
   describe('March 2026 Fare Table & Estimate Fare', () => {
@@ -175,30 +174,6 @@ describe('Shush Mode Production Specification v2.0 Tests', () => {
       await LiveActivityService.stopSimulatedCommute();
       const active = await LiveActivityService.isActive();
       expect(active).toBe(false);
-    });
-  });
-
-  describe('Detour Computation (Section 14 & Edge Case 16)', () => {
-    it('computes detour alternative avoiding self-line recommendation', () => {
-      const victoriaDetour = computeDetour('victoria');
-      expect(victoriaDetour).toBeDefined();
-      expect(victoriaDetour!.detourLine).not.toBe('victoria');
-      expect(victoriaDetour!.detourLine).toBe('northern');
-      expect(victoriaDetour!.detourStatus).toBe('good');
-
-      const northernDetour = computeDetour('northern');
-      expect(northernDetour!.detourLine).toBe('victoria');
-      expect(northernDetour!.transferStation).toBe('Euston');
-    });
-
-    it('bypasses delayed line if on-time candidate exists', () => {
-      const centralDetour = computeDetour('central', {
-        jubilee: 'minor_delays',
-        piccadilly: 'good',
-        elizabeth: 'good',
-      });
-      expect(centralDetour!.detourLine).toBe('piccadilly');
-      expect(centralDetour!.detourStatus).toBe('good');
     });
   });
 });

@@ -11,6 +11,7 @@ import { ensureDeviceIdentity } from './deviceIdentity';
 import { ArrivalDetector, type LocationFix, type StationLocation } from './ArrivalDetector';
 import { deriveSessionCorridor } from '../components/rerouteHelpers';
 import { logDwell, logSessionStart } from '../utils/commuteInference';
+import { fetchLiveJourneyPenalty } from './liveJourneyService';
 
 const stationCoordinates = require('../data/stationCoordinates.json');
 
@@ -499,6 +500,17 @@ export class SessionManager {
       backgroundStorage.set('commute_destination_name', dest);
 
       await LiveActivityService.start(originId, lineId, 'geofence');
+      void fetchLiveJourneyPenalty({
+        originStationId: originId,
+        destinationTerminus: destinationId,
+        lineId,
+      })
+        .then((res) => {
+          if (res) {
+            void LiveActivityService.update(originId, lineId);
+          }
+        })
+        .catch(() => {});
 
       // Shush Mode: No audible chime, no banner. Loud mode: send banner + sound.
       if (deliveryMode === 'loud') {

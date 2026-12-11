@@ -21,7 +21,8 @@ public struct SelectLineIntent: LiveActivityIntent {
   }
 
   public func perform() async throws -> some IntentResult {
-    guard let activity = Activity<MyCommuteLiveActivityAttributes>.activities.first(where: { !$0.attributes.isShushCard }) else {
+    let journeyActivities = Activity<MyCommuteLiveActivityAttributes>.activities.filter { !$0.attributes.isShushCard }
+    guard let activity = journeyActivities.first(where: { $0.content.state.phase == "line_picker" }) ?? journeyActivities.first else {
       return .result()
     }
 

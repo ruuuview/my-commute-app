@@ -107,7 +107,7 @@ export interface MyCommuteLiveActivity {
   startGoodServiceActivity(lineId: string, lineName: string): Promise<string | null>;
   endGoodServiceActivities(): Promise<void>;
   updateCommuteActivity(payload: LiveActivityBridgePayload): Promise<void>;
-  endCommuteActivity(cardKind?: 'journey' | 'shush'): Promise<void>;
+  endCommuteActivity(cardKind?: 'journey' | 'shush' | 'preview', targetId?: string): Promise<void>;
   isActivityActive(): Promise<boolean>;
   syncWidgetCache(linesJson: string, statusesJson: string): Promise<void>;
   hasDynamicIsland(): Promise<boolean>;

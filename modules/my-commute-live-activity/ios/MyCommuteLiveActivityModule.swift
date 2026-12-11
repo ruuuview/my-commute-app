@@ -49,18 +49,40 @@ public class MyCommuteLiveActivityModule: Module {
       guard #available(iOS 16.2, *) else { return nil }
       guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
 
-      // 1. Family-scoped enforce: a journey start retires only journey cards.
-      //    A Shush start retires only Shush cards for the same line. The two
-      //    card kinds coexist by contract (Release A card isolation).
-      let payloadCardKind = payload["cardKind"] as? String
+      // 1. Station/line-scoped enforce:
+      //    - preview_* retires only old preview_* cards
+      //    - journey retires only matching station/journey cards (other stations survive)
+      //    - Shush disruption retires only remote Shush cards for the same line
+      let cardKind = payload["cardKind"] as? String
       let payloadLineId = payload["lineId"] as? String ?? ""
+      let journeyId = payload["journeyId"] as? String ?? "j_\(Int(Date().timeIntervalSince1970))"
+      let originStation = payload["originStation"] as? String ?? (payload["stationId"] as? String ?? "")
+      let destinationStation = payload["destinationStation"] as? String ?? ""
+      let lineId = payloadLineId
+      let lineName = payload["lineName"] as? String ?? ""
+      let isShushPayload = cardKind == "shush"
+      let isPreviewPayload = journeyId.hasPrefix("preview_")
+      let targetStation = !originStation.isEmpty ? originStation : (payload["stationId"] as? String ?? "")
+
       let existingActivities = Activity<MyCommuteLiveActivityAttributes>.activities
       for oldActivity in existingActivities {
         let sameCardFamily: Bool
-        if payloadCardKind == "journey" {
-          sameCardFamily = !Self.isShushDisruptionActivity(oldActivity)
+        if isPreviewPayload {
+          sameCardFamily = oldActivity.attributes.journeyId.hasPrefix("preview_")
+        } else if cardKind == "journey" || !isShushPayload {
+          let isRemoteJourney = !Self.isShushDisruptionActivity(oldActivity)
+            && !oldActivity.attributes.journeyId.hasPrefix("preview_")
+          let oldStation = !(oldActivity.attributes.stationId ?? "").isEmpty
+            ? (oldActivity.attributes.stationId ?? "")
+            : oldActivity.attributes.originStation
+          let matchesJourney = oldActivity.attributes.journeyId == journeyId
+          let matchesStation = !targetStation.isEmpty
+            ? (oldActivity.attributes.stationId == targetStation || oldActivity.attributes.originStation == targetStation)
+            : oldStation.isEmpty
+          sameCardFamily = isRemoteJourney && (matchesJourney || matchesStation)
         } else {
           sameCardFamily = Self.isShushDisruptionActivity(oldActivity)
+            && !oldActivity.attributes.journeyId.hasPrefix("preview_")
             && Self.normalizeLineId(oldActivity.attributes.lineId) == Self.normalizeLineId(payloadLineId)
         }
         guard sameCardFamily else { continue }
@@ -72,26 +94,18 @@ public class MyCommuteLiveActivityModule: Module {
         }
       }
 
-      let journeyId = payload["journeyId"] as? String ?? "j_\(Int(Date().timeIntervalSince1970))"
-      let originStation = payload["originStation"] as? String ?? (payload["stationId"] as? String ?? "")
-      let destinationStation = payload["destinationStation"] as? String ?? ""
-      let lineId = payload["lineId"] as? String ?? ""
-      let lineName = payload["lineName"] as? String ?? ""
-      let cardKind = payload["cardKind"] as? String
-      let isShushPayload = cardKind == "shush"
-
       let attrs = MyCommuteLiveActivityAttributes(
         journeyId: journeyId,
         originStation: originStation,
         destinationStation: destinationStation,
         lineId: lineId,
         lineName: lineName,
-        stationId: originStation,
+        stationId: targetStation,
         cardKind: cardKind
       )
 
       let state = Self.state(from: payload)
-      if !isShushPayload {
+      if !isShushPayload && !isPreviewPayload {
         self.writeMirror(payload)
       }
 
@@ -125,17 +139,28 @@ public class MyCommuteLiveActivityModule: Module {
     AsyncFunction("updateCommuteActivity") { (payload: [String: Any]) -> Void in
       guard #available(iOS 16.2, *) else { return }
       let state = Self.state(from: payload)
-      self.writeMirror(payload)
-
       let activities = Activity<MyCommuteLiveActivityAttributes>.activities
-      let targetJourneyId = payload["journeyId"] as? String
-      let targetStationId = payload["stationId"] as? String
-      let journeyActivities = activities.filter { !Self.isShushDisruptionActivity($0) }
-      let activity =
-        journeyActivities.first(where: { $0.attributes.journeyId == targetJourneyId })
-        ?? journeyActivities.first(where: { $0.attributes.stationId == targetStationId })
-        ?? journeyActivities.first
+      let targetJourneyId = (payload["journeyId"] as? String) ?? ""
+      let targetStationId = !((payload["stationId"] as? String) ?? "").isEmpty
+        ? (payload["stationId"] as? String ?? "")
+        : (payload["originStation"] as? String ?? "")
+      let journeyActivities = activities.filter {
+        !Self.isShushDisruptionActivity($0) && !$0.attributes.journeyId.hasPrefix("preview_")
+      }
+      let hasExplicitTarget = !targetJourneyId.isEmpty || !targetStationId.isEmpty
+      let activity: Activity<MyCommuteLiveActivityAttributes>? =
+        (!targetJourneyId.isEmpty
+          ? journeyActivities.first(where: { $0.attributes.journeyId == targetJourneyId })
+          : nil)
+        ?? (!targetStationId.isEmpty
+          ? journeyActivities.first(where: {
+              $0.attributes.stationId == targetStationId || $0.attributes.originStation == targetStationId
+            })
+          : nil)
+        ?? (hasExplicitTarget ? nil : journeyActivities.first)
       guard let activity else { return }
+
+      self.writeMirror(payload)
 
       let previousTier = activity.content.state.severityTier
       let currentTier = state.severityTier
@@ -175,16 +200,30 @@ public class MyCommuteLiveActivityModule: Module {
       }
     }
 
-    AsyncFunction("endCommuteActivity") { (cardKind: String?) -> Void in
+    AsyncFunction("endCommuteActivity") { (cardKind: String?, targetId: String?) -> Void in
       guard #available(iOS 16.2, *) else { return }
-      // Family-scoped teardown. Default keeps commute-session semantics and
-      // ends journey cards only, so Shush disruption cards survive. The dev
-      // preview passes "shush" so its 45s auto-dissolve actually dismisses it.
+      // Scoped teardown:
+      // - "preview" ends only preview_* cards (never real disruption-* Shush cards)
+      // - "shush" ends only non-preview Shush cards matching optional targetId
+      // - "journey" (default) ends only non-preview journey cards matching optional station/journey targetId
       let scope = cardKind ?? "journey"
+      let isPreviewScope = scope == "preview"
       let isShushScope = scope == "shush"
+      let target = (targetId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       let activities = Activity<MyCommuteLiveActivityAttributes>.activities.filter { activity in
+        let isPreview = activity.attributes.journeyId.hasPrefix("preview_")
         let isShush = Self.isShushDisruptionActivity(activity)
-        return isShushScope ? isShush : !isShush
+        if isPreviewScope {
+          return isPreview && (target.isEmpty || activity.attributes.journeyId == target)
+        }
+        if isShushScope {
+          return isShush && !isPreview && (target.isEmpty || activity.attributes.journeyId == target)
+        }
+        guard !isShush && !isPreview else { return false }
+        return target.isEmpty
+          || activity.attributes.journeyId == target
+          || activity.attributes.stationId == target
+          || activity.attributes.originStation == target
       }
       let finalState = activities.first?.content.state
       let content = ActivityContent(
@@ -198,17 +237,16 @@ public class MyCommuteLiveActivityModule: Module {
           await activity.end(content, dismissalPolicy: .immediate)
         }
       }
-      if !isShushScope {
+      if !isShushScope && !isPreviewScope {
         self.clearMirror()
       }
     }
 
     AsyncFunction("isActivityActive") { () -> Bool in
       guard #available(iOS 16.2, *) else { return false }
-      // A Shush disruption card is not a commute session. Reporting it as one
-      // makes SessionManager skip/override journey updates.
+      // Only active non-preview commute cards count as a running commute session.
       return Activity<MyCommuteLiveActivityAttributes>.activities.contains {
-        !Self.isShushDisruptionActivity($0)
+        !Self.isShushDisruptionActivity($0) && !$0.attributes.journeyId.hasPrefix("preview_")
       }
     }
 

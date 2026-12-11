@@ -738,11 +738,29 @@ export class LiveActivityService {
     // Branch known when the session has resolved a destination (Priority 1-3).
     const destId = backgroundStorage.getString('commute_destination_id');
     const branchKnown = !!destId;
-    let journeyId = backgroundStorage.getString('commute_journey_id');
+    const stationJourneyKey = `commute_journey_id:${stationId}`;
+    let journeyId = backgroundStorage.getString(stationJourneyKey);
     if (!journeyId) {
-      journeyId = `j_${Math.floor(Date.now() / 1000)}`;
-      backgroundStorage.set('commute_journey_id', journeyId);
+      const legacyOwner = backgroundStorage.getString('commute_journey_id_station');
+      const legacyId = backgroundStorage.getString('commute_journey_id');
+      if (!legacyOwner && legacyId) {
+        journeyId = legacyId;
+      } else {
+        const stationSuffix = stationId.replace(/[^a-zA-Z0-9]/g, '').slice(-6) || 'stn';
+        this.journeyIdSeq += 1;
+        journeyId = `j_${Math.floor(Date.now() / 1000)}_${stationSuffix}_${this.journeyIdSeq}`;
+      }
+      backgroundStorage.set(stationJourneyKey, journeyId);
+      const tracked = (backgroundStorage.getString('commute_journey_id_stations') || '')
+        .split(',')
+        .filter(Boolean);
+      if (!tracked.includes(stationId)) {
+        tracked.push(stationId);
+        backgroundStorage.set('commute_journey_id_stations', tracked.join(','));
+      }
     }
+    backgroundStorage.set('commute_journey_id', journeyId);
+    backgroundStorage.set('commute_journey_id_station', stationId);
 
     // Derive branchName from hero arrival via, backgroundStorage, or cache
     const rawBranchName =
@@ -1191,8 +1209,9 @@ export class LiveActivityService {
     }
   }
 
+  private static journeyIdSeq = 0;
   private static previewTimeout: ReturnType<typeof setTimeout> | null = null;
-  private static previewCardKind: 'journey' | 'shush' = 'journey';
+  private static previewJourneyId: string | null = null;
 
   /**
    * 1-Tap Preview trigger for instant on-device testing of Dynamic Island & Lock Screen Live Activity.
@@ -1223,7 +1242,6 @@ export class LiveActivityService {
     }
 
     const isDisruption = opts?.isDisruption ?? true;
-    this.previewCardKind = isDisruption ? 'shush' : 'journey';
     const lineId = opts?.lineId || (isDisruption ? 'victoria' : 'northern');
     const lineName = opts?.lineName || (isDisruption ? 'Victoria' : 'Northern');
     const duration = opts?.durationSeconds ?? 45;
@@ -1307,14 +1325,17 @@ export class LiveActivityService {
         };
 
     try {
+      this.previewJourneyId = previewPayload.journeyId ?? null;
       const activityId = await nativeModule.startCommuteActivity(previewPayload);
       console.log(`[LiveActivityService] Started preview activity ${activityId}`);
       track('shush_session_started', { trigger: 'preview', mode: 'shush' });
 
       // Precise auto-dissolve timer (default 45s for Shush Disruption Flash)
+      const targetPreviewId = this.previewJourneyId ?? undefined;
       this.previewTimeout = setTimeout(() => {
-        void this.end('demo_timeout', this.previewCardKind);
+        void this.end('demo_timeout', 'preview', targetPreviewId);
         this.previewTimeout = null;
+        this.previewJourneyId = null;
       }, duration * 1000);
 
       return activityId;
@@ -1329,8 +1350,9 @@ export class LiveActivityService {
       clearTimeout(this.previewTimeout);
       this.previewTimeout = null;
     }
-    await this.end('manual_preview_stop', this.previewCardKind);
-    this.previewCardKind = 'journey';
+    const targetPreviewId = this.previewJourneyId ?? undefined;
+    this.previewJourneyId = null;
+    await this.end('manual_preview_stop', 'preview', targetPreviewId);
   }
 
 
@@ -1404,21 +1426,49 @@ export class LiveActivityService {
     await this.end('manual_sim_stop');
   }
 
-  static async end(reason = 'destination_reached', cardKind: 'journey' | 'shush' = 'journey'): Promise<void> {
+  static async end(
+    reason = 'destination_reached',
+    cardKind: 'journey' | 'shush' | 'preview' = 'journey',
+    targetId?: string
+  ): Promise<void> {
     if (Platform.OS !== 'ios') return;
     const nativeModule = getLiveActivityModule();
     if (!nativeModule || typeof nativeModule.endCommuteActivity !== 'function') {
       return;
     }
     try {
-      await nativeModule.endCommuteActivity(cardKind);
+      await nativeModule.endCommuteActivity(cardKind, targetId);
       console.log(`[LiveActivityService] Ended ${cardKind} activity. Reason: ${reason}`);
       track('shush_session_ended', { reason });
     } catch (e) {
       console.error('[LiveActivityService] Failed to end activity:', e);
     } finally {
       if (cardKind === 'journey') {
-        backgroundStorage.remove('commute_journey_id');
+        if (targetId) {
+          removeMMKVKey(backgroundStorage, `commute_journey_id:${targetId}`);
+          const remaining = (backgroundStorage.getString('commute_journey_id_stations') || '')
+            .split(',')
+            .filter((s) => Boolean(s) && s !== targetId);
+          if (remaining.length === 0) {
+            removeMMKVKey(backgroundStorage, 'commute_journey_id_stations');
+          } else {
+            backgroundStorage.set('commute_journey_id_stations', remaining.join(','));
+          }
+          if (backgroundStorage.getString('commute_journey_id_station') === targetId) {
+            removeMMKVKey(backgroundStorage, 'commute_journey_id');
+            removeMMKVKey(backgroundStorage, 'commute_journey_id_station');
+          }
+        } else {
+          const tracked = (backgroundStorage.getString('commute_journey_id_stations') || '')
+            .split(',')
+            .filter(Boolean);
+          for (const stId of tracked) {
+            removeMMKVKey(backgroundStorage, `commute_journey_id:${stId}`);
+          }
+          removeMMKVKey(backgroundStorage, 'commute_journey_id_stations');
+          removeMMKVKey(backgroundStorage, 'commute_journey_id');
+          removeMMKVKey(backgroundStorage, 'commute_journey_id_station');
+        }
       }
     }
   }

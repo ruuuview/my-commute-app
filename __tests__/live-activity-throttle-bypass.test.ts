@@ -116,6 +116,45 @@ describe('LiveActivityService Throttle Bypass & Trailing Flush', () => {
     );
   });
 
+  test('per-card throttle lets a second card update inside the first card window', async () => {
+    const buildPayloadSpy = jest.spyOn(LiveActivityService, 'buildPayload');
+
+    buildPayloadSpy.mockReturnValueOnce({
+      journeyId: 'j_journey_card',
+      stationId: '940GZZLUKSX',
+      lineId: 'victoria',
+      lineName: 'Victoria',
+      statusText: 'Good Service',
+      severityTier: 0,
+      nextTrainMinutes: 2,
+      phase: 'approaching',
+      cardKind: 'journey',
+    } as any);
+
+    await LiveActivityService.update('940GZZLUKSX', 'victoria');
+    expect(updateCommuteActivityMock).toHaveBeenCalledTimes(1);
+
+    // Different card arrives 200ms later. It must not inherit the journey card's throttle.
+    jest.advanceTimersByTime(200);
+    buildPayloadSpy.mockReturnValueOnce({
+      journeyId: 'disruption-victoria',
+      stationId: '940GZZLUKSX',
+      lineId: 'victoria',
+      lineName: 'Victoria',
+      statusText: 'Good Service',
+      severityTier: 0,
+      nextTrainMinutes: 4,
+      phase: 'approaching',
+      cardKind: 'shush',
+    } as any);
+
+    await LiveActivityService.update('940GZZLUKSX', 'victoria');
+    expect(updateCommuteActivityMock).toHaveBeenCalledTimes(2);
+    expect(updateCommuteActivityMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({ journeyId: 'disruption-victoria' })
+    );
+  });
+
   test('per-line severity isolation prevents cross-line flapping', async () => {
     const buildPayloadSpy = jest.spyOn(LiveActivityService, 'buildPayload');
 

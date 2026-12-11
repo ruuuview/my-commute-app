@@ -40,8 +40,10 @@ public struct ToggleShushIntent: LiveActivityIntent {
       }
     }
 
-    // 2. Refresh the Live Activity so the button label flips instantly.
-    if let activity = Activity<MyCommuteLiveActivityAttributes>.activities.first {
+    // 2. Refresh every Shush card so the button label flips instantly.
+    //    Journey cards are a different card family and stay untouched.
+    let shushActivities = Activity<MyCommuteLiveActivityAttributes>.activities.filter { $0.attributes.isShushCard }
+    for activity in shushActivities {
       await activity.update(ActivityContent(state: activity.content.state, staleDate: Date().addingTimeInterval(300)))
     }
 

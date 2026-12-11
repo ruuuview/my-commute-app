@@ -49,9 +49,22 @@ public class MyCommuteLiveActivityModule: Module {
       guard #available(iOS 16.2, *) else { return nil }
       guard ActivityAuthorizationInfo().areActivitiesEnabled else { return nil }
 
-      // 1. Singleton Enforce: Atomic teardown of all pre-existing Live Activities
+      // 1. Family-scoped enforce: a journey start retires only journey cards.
+      //    A Shush start retires only Shush cards for the same line. The two
+      //    card kinds coexist by contract (Release A card isolation).
+      let payloadCardKind = payload["cardKind"] as? String
+      let payloadLineId = payload["lineId"] as? String ?? ""
       let existingActivities = Activity<MyCommuteLiveActivityAttributes>.activities
       for oldActivity in existingActivities {
+        let sameCardFamily: Bool
+        if payloadCardKind == "journey" {
+          sameCardFamily = !Self.isShushDisruptionActivity(oldActivity)
+        } else {
+          sameCardFamily = Self.isShushDisruptionActivity(oldActivity)
+            && Self.normalizeLineId(oldActivity.attributes.lineId) == Self.normalizeLineId(payloadLineId)
+        }
+        guard sameCardFamily else { continue }
+
         let oldTask = self.markSupersededAndCancelTask(activityId: oldActivity.id)
         oldTask?.cancel()
         Task {
@@ -112,7 +125,7 @@ public class MyCommuteLiveActivityModule: Module {
       self.writeMirror(payload)
 
       let activities = Activity<MyCommuteLiveActivityAttributes>.activities
-      guard let activity = activities.first else { return }
+      guard let activity = activities.first(where: { !Self.isShushDisruptionActivity($0) }) else { return }
 
       let previousTier = activity.content.state.severityTier
       let currentTier = state.severityTier
@@ -154,7 +167,11 @@ public class MyCommuteLiveActivityModule: Module {
 
     AsyncFunction("endCommuteActivity") { () -> Void in
       guard #available(iOS 16.2, *) else { return }
-      let activities = Activity<MyCommuteLiveActivityAttributes>.activities
+      // End journey cards only. Shush disruption cards belong to the
+      // push-to-start lifecycle and must survive a commute session end.
+      let activities = Activity<MyCommuteLiveActivityAttributes>.activities.filter {
+        !Self.isShushDisruptionActivity($0)
+      }
       let finalState = activities.first?.content.state
       let content = ActivityContent(
         state: finalState ?? Self.emptyState(),

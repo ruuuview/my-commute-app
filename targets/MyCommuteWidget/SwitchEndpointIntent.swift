@@ -25,7 +25,7 @@ public struct SwitchEndpointIntent: LiveActivityIntent {
   }
 
   public func perform() async throws -> some IntentResult {
-    guard let activity = Activity<MyCommuteLiveActivityAttributes>.activities.first else {
+    guard let activity = Activity<MyCommuteLiveActivityAttributes>.activities.first(where: { !$0.attributes.isShushCard }) else {
       return .result()
     }
 

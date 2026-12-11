@@ -34,6 +34,7 @@ import { tflCapitalise } from '../utils/tflCapitalise';
 import MyCommuteLiveActivityModuleDefault, {
   addPushToStartListener,
   addLiveActivityPushTokenListener,
+  addActivityUpdateListener,
   getPushToStartToken,
   getActiveLiveActivityTokens,
 } from '../modules/my-commute-live-activity';
@@ -185,8 +186,8 @@ export class LiveActivityService {
   private static lastDisruptedAtByLine: Record<string, number> = {};
   private static lastWidgetSyncAt = 0;
   private static readonly WIDGET_RELOAD_DEBOUNCE_MS = 30_000;
-  private static lastUpdatePayloadHash = '';
-  private static lastUpdateTime = 0;
+  private static lastUpdatePayloadHashByCard: Record<string, string> = {};
+  private static lastUpdateTimeByCard: Record<string, number> = {};
   private static cachedDeviceIdentity: { userId: string; apiKey: string } | null = null;
 
   private static async resolveDeviceIdentity(): Promise<{ userId: string; apiKey: string } | null> {
@@ -215,7 +216,7 @@ export class LiveActivityService {
       apiKey: payload.apiKey || resolved.apiKey,
     };
   }
-  private static trailingFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private static trailingFlushTimersByCard: Record<string, ReturnType<typeof setTimeout>> = {};
   private static lastSentTierByLine: Record<string, number> = {};
   private static tokenSubscriptions: { remove: () => void }[] = [];
   private static startupTokenRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -232,6 +233,78 @@ export class LiveActivityService {
   private static isSupersededActivity(journeyId?: string, activityId?: string): boolean {
     if (!journeyId || !activityId) return false;
     return this.supersededActivityIdsByJourney[journeyId]?.has(activityId) ?? false;
+  }
+
+  /**
+   * Throttle identity for one Live Activity card. A stable journeyId keeps a
+   * card's window stable across updates; payloads without one fall back to
+   * card kind + line so journey and Shush cards never share a throttle bucket.
+   */
+  private static cardThrottleKey(payload: LiveActivityBridgePayload, cleanLineId: string): string {
+    if (payload.journeyId) {
+      return payload.journeyId;
+    }
+    return `${payload.cardKind ?? 'journey'}:${cleanLineId}`;
+  }
+
+  private static clearCardThrottle(cardKey: string): void {
+    const timer = this.trailingFlushTimersByCard[cardKey];
+    if (timer) {
+      clearTimeout(timer);
+      delete this.trailingFlushTimersByCard[cardKey];
+    }
+    delete this.lastUpdateTimeByCard[cardKey];
+    delete this.lastUpdatePayloadHashByCard[cardKey];
+  }
+
+  private static purgeSupersededTokenQueue(journeyId?: string, activityId?: string): void {
+    if (!journeyId || !activityId) return;
+    try {
+      const raw = tokenQueue.getString(LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
+      if (!raw) return;
+      const queue: PendingTokenQueue = JSON.parse(raw);
+      let changed = false;
+      for (const key of Object.keys(queue)) {
+        const item = queue[key];
+        if (item?.journeyId === journeyId && item?.activityId === activityId) {
+          delete queue[key];
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      if (Object.keys(queue).length === 0) {
+        removeMMKVKey(tokenQueue, LIVE_ACTIVITY_TOKEN_QUEUE_KEY);
+      } else {
+        tokenQueue.set(LIVE_ACTIVITY_TOKEN_QUEUE_KEY, JSON.stringify(queue));
+      }
+    } catch {
+      // queue cleanup is best effort
+    }
+  }
+
+  /**
+   * The native bridge retires duplicate Shush cards for one line. Mirror that
+   * decision in JS so a superseded card cannot keep a queued token or throttle
+   * window alive.
+   */
+  private static handleShushSuperseded(event: {
+    activityId?: string;
+    journeyId?: string;
+    lineId?: string;
+  }): void {
+    const { activityId, journeyId, lineId } = event;
+    if (!activityId) return;
+    if (journeyId) {
+      if (!this.supersededActivityIdsByJourney[journeyId]) {
+        this.supersededActivityIdsByJourney[journeyId] = new Set();
+      }
+      this.supersededActivityIdsByJourney[journeyId].add(activityId);
+      if (this.latestActivityByJourney[journeyId]?.activityId === activityId) {
+        delete this.latestActivityByJourney[journeyId];
+      }
+    }
+    this.clearCardThrottle(journeyId || lineId || activityId);
+    this.purgeSupersededTokenQueue(journeyId, activityId);
   }
 
   private static recordActiveActivityId(journeyId?: string, activityId?: string): boolean {
@@ -390,6 +463,12 @@ export class LiveActivityService {
         void this.syncTokenToBackend('liveActivity', event.token, event.journeyId, event.activityId);
       });
       this.tokenSubscriptions.push(subLive);
+
+      const subActivity = addActivityUpdateListener((event) => {
+        if (event?.type !== 'shush_superseded') return;
+        this.handleShushSuperseded(event);
+      });
+      this.tokenSubscriptions.push(subActivity);
     } catch (e) {
       console.warn('[LiveActivityService] Error initializing token listeners:', e);
     }
@@ -659,7 +738,11 @@ export class LiveActivityService {
     // Branch known when the session has resolved a destination (Priority 1-3).
     const destId = backgroundStorage.getString('commute_destination_id');
     const branchKnown = !!destId;
-    const journeyId = `j_${Math.floor(Date.now() / 1000)}`;
+    let journeyId = backgroundStorage.getString('commute_journey_id');
+    if (!journeyId) {
+      journeyId = `j_${Math.floor(Date.now() / 1000)}`;
+      backgroundStorage.set('commute_journey_id', journeyId);
+    }
 
     // Derive branchName from hero arrival via, backgroundStorage, or cache
     const rawBranchName =
@@ -960,20 +1043,19 @@ export class LiveActivityService {
     const payload = this.withAuthBridgeFields(builtPayload);
 
     const cleanLineId = lineId.toLowerCase().trim();
+    const cardKey = this.cardThrottleKey(payload, cleanLineId);
     const currentTier = payload.severityTier ?? 0;
     const previousTier = this.lastSentTierByLine[cleanLineId] ?? 0;
     const isEscalation = currentTier > previousTier && currentTier >= 2;
     const payloadHash = `${stationId}:${cleanLineId}:${payload.statusText}:${payload.severityTier}:${payload.nextTrainMinutes}:${payload.phase}`;
     const now = Date.now();
+    const lastUpdateTime = this.lastUpdateTimeByCard[cardKey] ?? 0;
 
     if (isEscalation) {
-      if (this.trailingFlushTimer) {
-        clearTimeout(this.trailingFlushTimer);
-        this.trailingFlushTimer = null;
-      }
+      this.clearCardThrottle(cardKey);
       this.lastSentTierByLine[cleanLineId] = currentTier;
-      this.lastUpdatePayloadHash = payloadHash;
-      this.lastUpdateTime = now;
+      this.lastUpdatePayloadHashByCard[cardKey] = payloadHash;
+      this.lastUpdateTimeByCard[cardKey] = now;
 
       try {
         await nativeModule.updateCommuteActivity(payload);
@@ -983,29 +1065,27 @@ export class LiveActivityService {
       return;
     }
 
-    if (now - this.lastUpdateTime < 2000) {
-      if (this.trailingFlushTimer) {
-        clearTimeout(this.trailingFlushTimer);
+    if (now - lastUpdateTime < 2000) {
+      const existingTimer = this.trailingFlushTimersByCard[cardKey];
+      if (existingTimer) {
+        clearTimeout(existingTimer);
       }
-      this.trailingFlushTimer = setTimeout(() => {
-        this.trailingFlushTimer = null;
-        this.lastUpdateTime = Date.now();
-        this.lastUpdatePayloadHash = payloadHash;
+      this.trailingFlushTimersByCard[cardKey] = setTimeout(() => {
+        delete this.trailingFlushTimersByCard[cardKey];
+        this.lastUpdateTimeByCard[cardKey] = Date.now();
+        this.lastUpdatePayloadHashByCard[cardKey] = payloadHash;
         this.lastSentTierByLine[cleanLineId] = currentTier;
         void nativeModule.updateCommuteActivity(payload).catch((e: any) => {
           console.error('[LiveActivityService] Trailing flush update failed:', e);
         });
-      }, 2000 - (now - this.lastUpdateTime));
+      }, 2000 - (now - lastUpdateTime));
       return;
     }
 
-    if (this.trailingFlushTimer) {
-      clearTimeout(this.trailingFlushTimer);
-      this.trailingFlushTimer = null;
-    }
+    this.clearCardThrottle(cardKey);
     this.lastSentTierByLine[cleanLineId] = currentTier;
-    this.lastUpdatePayloadHash = payloadHash;
-    this.lastUpdateTime = now;
+    this.lastUpdatePayloadHashByCard[cardKey] = payloadHash;
+    this.lastUpdateTimeByCard[cardKey] = now;
 
     try {
       await nativeModule.updateCommuteActivity(payload);
@@ -1333,6 +1413,8 @@ export class LiveActivityService {
       track('shush_session_ended', { reason });
     } catch (e) {
       console.error('[LiveActivityService] Failed to end activity:', e);
+    } finally {
+      backgroundStorage.remove('commute_journey_id');
     }
   }
 
@@ -1410,12 +1492,12 @@ export class LiveActivityService {
   }
 
   static _resetThrottleForTesting(): void {
-    if (this.trailingFlushTimer) {
-      clearTimeout(this.trailingFlushTimer);
-      this.trailingFlushTimer = null;
+    for (const timer of Object.values(this.trailingFlushTimersByCard)) {
+      clearTimeout(timer);
     }
-    this.lastUpdatePayloadHash = '';
-    this.lastUpdateTime = 0;
+    this.trailingFlushTimersByCard = {};
+    this.lastUpdatePayloadHashByCard = {};
+    this.lastUpdateTimeByCard = {};
     this.lastSentTierByLine = {};
     this.cachedDeviceIdentity = null;
   }

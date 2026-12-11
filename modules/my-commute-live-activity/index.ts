@@ -143,6 +143,24 @@ export function addLiveActivityPushTokenListener(
   return (emitter as any).addListener('onLiveActivityPushTokenUpdate', listener);
 }
 
+export interface ActivityUpdateEvent {
+  type?: string;
+  activityId?: string;
+  journeyId?: string;
+  lineId?: string;
+}
+
+/**
+ * Observes native Live Activity lifecycle events. `shush_superseded` fires when
+ * the native bridge retired a duplicate Shush card for the same line. The JS
+ * layer uses it to purge that card's queued push token and throttle state.
+ */
+export function addActivityUpdateListener(
+  listener: (event: ActivityUpdateEvent) => void
+): EventSubscription {
+  return (emitter as any).addListener('onActivityUpdate', listener);
+}
+
 /**
  * Returns the Push-to-Start token most recently observed (and cached) by the
  * native bridge, recovering tokens emitted before JS listeners attached.

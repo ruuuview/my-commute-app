@@ -318,6 +318,21 @@ describe('Notifications Poka-Yoke & Routing Tests', () => {
       expect(shushBlock).toContain('options: []');
       expect(shushBlock).not.toContain('.foreground');
     });
+
+    it('includes all 6 Overground branches in KNOWN_LINE_IDS, per-station direction IDs, and date-scoped response dedup', () => {
+      for (const branch of ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush']) {
+        expect(isLineId(branch)).toBe(true);
+      }
+
+      const directionSrc = fs.readFileSync(
+        path.resolve(__dirname, '../services/directionNotification.ts'),
+        'utf8'
+      );
+      expect(directionSrc).toContain('`${DIRECTION_NOTIFICATION_ID}:${stationId}`');
+
+      const layoutSrc = fs.readFileSync(path.resolve(__dirname, '../app/_layout.tsx'), 'utf8');
+      expect(layoutSrc).toContain('response.notification.date');
+    });
   });
 });
 

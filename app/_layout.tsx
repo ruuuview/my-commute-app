@@ -403,12 +403,15 @@ export default function RootLayout() {
 
     const handleNotificationResponse = (response: Notifications.NotificationResponse) => {
       const responseId = response.notification.request.identifier;
-      if (responseId) {
-        if (handledNotificationIdsRef.current.has(responseId)) {
-          console.log(`[NotificationResponse] Skipping duplicate notification response: ${responseId}`);
+      const dedupKey = responseId
+        ? `${responseId}:${String(response.notification.date ?? '')}`
+        : '';
+      if (dedupKey) {
+        if (handledNotificationIdsRef.current.has(dedupKey)) {
+          console.log(`[NotificationResponse] Skipping duplicate notification response: ${dedupKey}`);
           return;
         }
-        handledNotificationIdsRef.current.add(responseId);
+        handledNotificationIdsRef.current.add(dedupKey);
       }
 
       const actionId = response.actionIdentifier;

@@ -465,7 +465,7 @@ export async function maybeFireDirectionNotification(
 
   try {
     await Notifications.scheduleNotificationAsync({
-      identifier: DIRECTION_NOTIFICATION_ID,
+      identifier: `${DIRECTION_NOTIFICATION_ID}:${stationId}`,
       content: {
         title: 'Which way?',
         body,

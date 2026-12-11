@@ -72,7 +72,7 @@ public struct SwitchCommuteRouteIntent: LiveActivityIntent {
 
     // 3. AWAIT network (keeps extension process alive, no unattached tasks)
     let appGroupDefaults = UserDefaults(suiteName: "group.com.mycommute.app")
-    let backendEndpoint = appGroupDefaults?.string(forKey: "backendApiUrl") ?? "https://api.mycommute.app"
+    let backendEndpoint = appGroupDefaults?.string(forKey: "backendApiUrl") ?? "https://api.ruuuview.com"
     let deviceUserId = appGroupDefaults?.string(forKey: "deviceUserId")
     let deviceApiKey = appGroupDefaults?.string(forKey: "deviceApiKey")
     if let url = URL(string: "\(backendEndpoint)/api/sessions/detour") {

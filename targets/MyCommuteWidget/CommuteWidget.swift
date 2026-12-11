@@ -31,16 +31,16 @@ struct CommuteLine: Identifiable, Codable {
 
     var level: SeverityLevel {
         switch severity {
-        case 10, 18:
+        case 10, 18, 14:
             return .good
-        case 9, 14, 19:
+        case 9, 7:
             return .minor
-        case 6, 7, 8, 17:
+        case 6:
             return .severe
-        case 0, 1, 2, 3, 4, 5, 11, 16, 20:
+        case 0, 1, 2, 3, 4, 5, 8, 11, 16, 17, 19, 20:
             return .suspended
         default:
-            return .suspended
+            return .good
         }
     }
 }
@@ -99,6 +99,13 @@ enum SeverityLevel {
 struct TfLLine: Decodable {
     let id: String
     let lineStatuses: [TfLStatus]
+}
+
+struct BackendLine: Decodable {
+    let id: String
+    let name: String
+    let status: String
+    let status_severity: Int
 }
 
 struct TfLStatus: Decodable {
@@ -252,7 +259,12 @@ struct CommuteProvider: TimelineProvider {
         }
         
         do {
-            let commuteLines = try await fetchTfLStatus(for: savedLines)
+            let commuteLines: [CommuteLine]
+            do {
+                commuteLines = try await fetchBackendStatus(for: savedLines)
+            } catch {
+                commuteLines = try await fetchTfLStatus(for: savedLines)
+            }
             // Cache successfully fetched lines and record the successful fetch epoch
             if let userDefaults = UserDefaults(suiteName: kAppGroupID) {
                 userDefaults.set(Date().timeIntervalSince1970, forKey: "lastSuccessfulFetchEpoch")
@@ -316,9 +328,57 @@ struct CommuteProvider: TimelineProvider {
         }
     }
 
+    private static let overgroundBranchIds = [
+        "liberty", "lioness", "mildmay", "suffragette", "weaver", "windrush"
+    ]
+
+    private func resolveBackendBaseUrl() -> String {
+        let userDefaults = UserDefaults(suiteName: kAppGroupID)
+        let raw = userDefaults?.string(forKey: "backendApiUrl")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let candidate = raw.isEmpty ? "https://api.ruuuview.com" : raw
+        return candidate.hasSuffix("/") ? String(candidate.dropLast()) : candidate
+    }
+
+    private func fetchBackendStatus(for savedLines: [SavedLine]) async throws -> [CommuteLine] {
+        guard !savedLines.isEmpty else { return [] }
+        let baseUrl = resolveBackendBaseUrl()
+        guard let url = URL(string: "\(baseUrl)/api/lines") else {
+            throw WidgetError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 7
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
+            throw WidgetError.decodingFailed("Backend /api/lines HTTP \(httpResponse.statusCode)")
+        }
+        let backendLines = try JSONDecoder().decode([BackendLine].self, from: data)
+        let byId = Dictionary(uniqueKeysWithValues: backendLines.map { ($0.id.lowercased(), $0) })
+
+        let ordered = savedLines.compactMap { saved -> CommuteLine? in
+            let key = saved.id.lowercased()
+            if key == "overground" && byId["overground"] == nil {
+                let branches = Self.overgroundBranchIds.compactMap { byId[$0] }
+                if let worst = branches.max(by: { getSeverityRank($0.status_severity) < getSeverityRank($1.status_severity) }) {
+                    return CommuteLine(id: saved.id, name: saved.name, status: worst.status, severity: worst.status_severity)
+                }
+                return nil
+            }
+            guard let line = byId[key] else { return nil }
+            return CommuteLine(id: line.id, name: saved.name, status: line.status, severity: line.status_severity)
+        }
+        if ordered.isEmpty {
+            throw WidgetError.decodingFailed("Backend /api/lines returned 0 matching saved lines")
+        }
+        return ordered
+    }
+
     private func fetchTfLStatus(for savedLines: [SavedLine]) async throws -> [CommuteLine] {
         guard !savedLines.isEmpty else { return [] }
-        let ids = savedLines.map { $0.id }.joined(separator: ",")
+        let queryIds = Array(Set(savedLines.flatMap { saved -> [String] in
+            saved.id.lowercased() == "overground" ? Self.overgroundBranchIds : [saved.id]
+        }))
+        let ids = queryIds.joined(separator: ",")
         let urlString = "https://api.tfl.gov.uk/Line/" + ids + "/Status"
         guard let url = URL(string: urlString) else {
             throw WidgetError.invalidURL
@@ -326,10 +386,22 @@ struct CommuteProvider: TimelineProvider {
         var request = URLRequest(url: url)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 7
-        let (data, _) = try await URLSession.shared.data(for: request)
-        let response = try JSONDecoder().decode([TfLLine].self, from: data)
-        let unordered = response.compactMap { tflLine -> CommuteLine? in
-            guard let saved = savedLines.first(where: { $0.id.caseInsensitiveCompare(tflLine.id) == .orderedSame }),
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let httpResponse = response as? HTTPURLResponse, !(200...299).contains(httpResponse.statusCode) {
+            throw WidgetError.decodingFailed("TfL API HTTP \(httpResponse.statusCode)")
+        }
+        let responseLines = try JSONDecoder().decode([TfLLine].self, from: data)
+        let byId = Dictionary(uniqueKeysWithValues: responseLines.map { ($0.id.lowercased(), $0) })
+        let unordered = savedLines.compactMap { saved -> CommuteLine? in
+            let key = saved.id.lowercased()
+            if key == "overground" && byId["overground"] == nil {
+                let statuses = Self.overgroundBranchIds.compactMap { byId[$0] }.flatMap { $0.lineStatuses }
+                guard let worst = statuses.max(by: { getSeverityRank($0.statusSeverity) < getSeverityRank($1.statusSeverity) }) else {
+                    return nil
+                }
+                return CommuteLine(id: saved.id, name: saved.name, status: worst.statusSeverityDescription, severity: worst.statusSeverity)
+            }
+            guard let tflLine = byId[key],
                   let status = tflLine.lineStatuses.max(by: { getSeverityRank($0.statusSeverity) < getSeverityRank($1.statusSeverity) }) else { return nil }
             return CommuteLine(id: tflLine.id, name: saved.name, status: status.statusSeverityDescription, severity: status.statusSeverity)
         }

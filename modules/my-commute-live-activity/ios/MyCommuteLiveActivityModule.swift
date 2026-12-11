@@ -273,6 +273,7 @@ public class MyCommuteLiveActivityModule: Module {
       if !statusesJson.isEmpty {
         userDefaults.set(statusesJson, forKey: "cachedLineStatuses")
         userDefaults.set(statusesJson, forKey: "cachedTfLStatus")
+        userDefaults.set(Date().timeIntervalSince1970, forKey: "lastSuccessfulFetchEpoch")
       }
       userDefaults.synchronize()
       WidgetCenter.shared.reloadAllTimelines()

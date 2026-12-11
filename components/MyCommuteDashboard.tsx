@@ -530,16 +530,28 @@ export function MyCommuteDashboard() {
 
       // Sync fresh line statuses to WidgetKit AppGroup cache
       if (Platform.OS === 'ios' && selectedLines && selectedLines.length > 0) {
-        const customStatuses = selectedLines.map((id: string) => {
-          const norm = normaliseLineId(id);
-          const lineObj = freshLines.find((l: any) => l.id === id || l.id === norm);
-          return {
-            id,
-            name: lineObj?.name || tflCapitalise(id),
-            status: lineObj?.status || 'Good service',
-            severity: lineObj?.status_severity ?? 10,
-          };
-        });
+        const customStatuses = selectedLines
+          .map((id: string) => {
+            const norm = normaliseLineId(id).cleanLineId;
+            const lineObj = freshLines.find(
+              (l: any) => normaliseLineId(String(l?.id ?? '')).cleanLineId === norm
+            );
+            // Never fabricate a 'Good service' snapshot for an unresolved line.
+            // Omit it so the widget falls back to its own live fetch.
+            if (!lineObj || typeof lineObj.status !== 'string' || lineObj.status.trim().length === 0) {
+              return null;
+            }
+            return {
+              id: norm,
+              name: lineObj.name || tflCapitalise(id),
+              status: lineObj.status,
+              severity: lineObj.status_severity ?? 10,
+            };
+          })
+          .filter(
+            (entry): entry is { id: string; name: string; status: string; severity: number } =>
+              entry !== null
+          );
         void LiveActivityService.syncWidgetCache(selectedLines, customStatuses);
       }
 

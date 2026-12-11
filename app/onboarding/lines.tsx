@@ -31,6 +31,8 @@ import { LINE_IDENTITY_COLORS } from '../../constants/lineColors';
 import { useLineDataStore, LineStatus } from '../../store/lineDataStore';
 import { track } from '../../services/analyticsService';
 import { getSeverityLabel, getSeverityRank } from '../../utils/getSeverityColor';
+import { pickWorstStatus } from '../../utils/worstLineStatus';
+import { APP_CONFIG } from '../../config/app.config';
 import { shouldHideOnboardingCta } from '../../utils/onboardingCta';
 import {
   SCREEN_PADDING,
@@ -144,29 +146,53 @@ export default function LinesScreen() {
   useEffect(() => {
     let active = true;
     const fetchStatuses = async () => {
-      try {
-        const res = await fetch('https://api.tfl.gov.uk/Line/Mode/tube,dlr,overground,elizabeth-line/Status');
-        if (!res.ok) throw new Error('Failed to fetch TfL status');
-        const data = await res.json();
-        if (!active) return;
-
+      const applyPayload = (data: any[], fromBackend: boolean) => {
         const mapped: Record<string, { severity: number; description: string }> = {};
         const storeLines: LineStatus[] = [];
         data.forEach((line: any) => {
-          const sev = line.lineStatuses?.[0]?.statusSeverity ?? 10;
-          const desc = line.lineStatuses?.[0]?.statusSeverityDescription ?? 'Good Service';
-          mapped[line.id] = { severity: sev, description: desc };
+          const worst = fromBackend
+            ? {
+                statusSeverity: Number(line.status_severity ?? 10),
+                statusSeverityDescription: String(line.status ?? 'Good Service'),
+                reason: line.reason ? String(line.reason) : undefined,
+              }
+            : pickWorstStatus(line.lineStatuses);
+          if (!worst) return;
+          mapped[line.id] = { severity: worst.statusSeverity, description: worst.statusSeverityDescription };
           storeLines.push({
             id: line.id,
             name: line.name || line.id,
             color: LINE_IDENTITY_COLORS[line.id] || '#888',
-            status: desc,
-            status_severity: sev,
+            status: worst.statusSeverityDescription,
+            status_severity: worst.statusSeverity,
           });
         });
         setApiStatuses(mapped);
         useLineDataStore.getState().setLines(storeLines);
         setLoadingStatuses(false);
+      };
+
+      try {
+        // Prefer the backend aggregate: canonical severity + branch resolution.
+        const backendRes = await fetch(`${APP_CONFIG.BACKEND_URL}/api/lines`);
+        if (backendRes.ok) {
+          const data = await backendRes.json();
+          if (!active) return;
+          if (Array.isArray(data) && data.length > 0) {
+            applyPayload(data, true);
+            return;
+          }
+        }
+      } catch {
+        // Fall through to the direct TfL feed below.
+      }
+
+      try {
+        const res = await fetch('https://api.tfl.gov.uk/Line/Mode/tube,dlr,overground,elizabeth-line/Status');
+        if (!res.ok) throw new Error('Failed to fetch TfL status');
+        const data = await res.json();
+        if (!active) return;
+        applyPayload(Array.isArray(data) ? data : [], false);
       } catch (err) {
         console.log('Error fetching onboarding line statuses:', err);
         if (active) {

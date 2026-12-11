@@ -2,6 +2,7 @@ import { APP_CONFIG } from '../config/app.config';
 import { LINE_IDENTITY_COLORS } from '../constants/lineColors';
 import { useLineDataStore, type LineStatus } from '../store/lineDataStore';
 import { getSeverityRank } from '../utils/getSeverityColor';
+import { pickWorstStatus } from '../utils/worstLineStatus';
 
 const OVERGROUND_BRANCH_IDS = ['liberty', 'lioness', 'mildmay', 'suffragette', 'weaver', 'windrush'];
 
@@ -31,14 +32,17 @@ export function prefetchLineStatuses(): Promise<void> {
       const data = await res.json();
       if (!Array.isArray(data)) return;
 
-      const storeLines: LineStatus[] = data.map((line: any) => ({
-        id: String(line.id ?? ''),
-        name: String(line.name || line.id || ''),
-        color: LINE_IDENTITY_COLORS[String(line.id ?? '')] || '#888',
-        status: String(line.lineStatuses?.[0]?.statusSeverityDescription ?? 'Good Service'),
-        status_severity: Number(line.lineStatuses?.[0]?.statusSeverity ?? 10),
-        reason: line.lineStatuses?.[0]?.reason ? String(line.lineStatuses[0].reason) : undefined,
-      }));
+      const storeLines: LineStatus[] = data.map((line: any) => {
+        const worst = pickWorstStatus(line.lineStatuses);
+        return {
+          id: String(line.id ?? ''),
+          name: String(line.name || line.id || ''),
+          color: LINE_IDENTITY_COLORS[String(line.id ?? '')] || '#888',
+          status: worst?.statusSeverityDescription ?? 'Good Service',
+          status_severity: worst?.statusSeverity ?? 10,
+          reason: worst?.reason,
+        };
+      });
 
       // Aggregate Overground branches into a single virtual 'overground' line
       if (!storeLines.some(l => l.id === 'overground')) {

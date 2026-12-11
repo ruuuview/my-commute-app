@@ -299,15 +299,20 @@ struct CommuteProvider: TimelineProvider {
     }
 
     private func getSeverityRank(_ severity: Int) -> Int {
+        // Canonical 4-tier contract. Must match backend/lib/severity.ts and
+        // frontend/utils/getSeverityColor.ts. Enforced by
+        // scripts/check-severity-parity.js.
         switch severity {
-        case 10, 18:
+        case 10, 18, 14:
             return 0
-        case 9, 14, 19:
+        case 9, 7:
             return 1
-        case 6, 7, 8, 17:
+        case 6:
             return 2
-        default:
+        case 0, 1, 2, 3, 4, 5, 8, 11, 16, 17, 19, 20:
             return 3
+        default:
+            return 0
         }
     }
 

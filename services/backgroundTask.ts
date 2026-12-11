@@ -1,8 +1,9 @@
-import { NativeModules } from 'react-native';
+import { Platform } from 'react-native';
 import * as TaskManager from 'expo-task-manager';
 import * as BackgroundFetch from 'expo-background-fetch';
 import * as Location from 'expo-location';
 import { createMMKV } from 'react-native-mmkv';
+import MyCommuteLiveActivityModule from '../modules/my-commute-live-activity';
 import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { APP_CONFIG } from '../config/app.config';
 import { SessionManager, GEOFENCE_CONFIG } from './SessionManager';
@@ -161,13 +162,19 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
           const branchData = fetchedLinesMap[branchId];
           if (branchData) {
             const statusText = String(branchData.status ?? '').toLowerCase();
-            let branchSeverity = 10;
-            if (statusText.includes('part closure') || statusText.includes('suspended') || statusText.includes('closure') || statusText.includes('closed')) {
-              branchSeverity = 5; // suspended
-            } else if (statusText.includes('severe')) {
-              branchSeverity = 6; // severe
-            } else if (statusText.includes('minor') || statusText.includes('reduced')) {
-              branchSeverity = 9; // minor
+            // Prefer the backend's canonical status_severity; only fall back to
+            // text heuristics when the aggregate did not carry a code.
+            let branchSeverity = typeof branchData.status_severity === 'number'
+              ? branchData.status_severity
+              : 10;
+            if (typeof branchData.status_severity !== 'number') {
+              if (statusText.includes('part closure') || statusText.includes('suspended') || statusText.includes('closure') || statusText.includes('closed')) {
+                branchSeverity = 5; // suspended
+              } else if (statusText.includes('severe')) {
+                branchSeverity = 6; // severe
+              } else if (statusText.includes('minor') || statusText.includes('reduced')) {
+                branchSeverity = 9; // minor
+              }
             }
             if (getSeverityRank(branchSeverity, statusText) > getSeverityRank(worstBranchSeverity)) {
               worstBranchSeverity = branchSeverity;
@@ -204,7 +211,11 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
         currentSeverity = 9;  // minor
       }
 
-      const statusDescription = lineData.status ?? 'Good Service';
+      const statusDescription = typeof lineData.status === 'string' ? lineData.status.trim() : '';
+      if (!statusDescription) {
+        console.log(`🔇 Background Fetch: no live status for ${lineId}; skipping widget snapshot.`);
+        continue;
+      }
       const reason = lineData.reason || '';
 
       // Get last notified severity for this line
@@ -216,7 +227,7 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
       selectedLinesData.push({
         id: lineId,
         name: lineData.name,
-        status: lineData.status ?? 'Good Service',
+        status: statusDescription,
         severity: currentSeverity,
       });
 
@@ -311,11 +322,14 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
     }
 
     // 5. Bridge latest status of selected lines directly to iOS Shared Group (UserDefaults)
-    const { WidgetModule } = NativeModules;
-    if (WidgetModule && typeof WidgetModule.saveWidgetStatusCache === 'function') {
+    if (Platform.OS === 'ios' && selectedLinesData.length > 0) {
       try {
+        const linesPayload = selectedLinesData.map((line: any) => ({ id: line.id, name: line.name }));
         await Promise.race([
-          WidgetModule.saveWidgetStatusCache(JSON.stringify(selectedLinesData)),
+          MyCommuteLiveActivityModule.syncWidgetCache(
+            JSON.stringify(linesPayload),
+            JSON.stringify(selectedLinesData)
+          ),
           new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Widget bridge timeout')), 5000)),
         ]);
         console.log('✅ Background Fetch bridged statuses successfully.');

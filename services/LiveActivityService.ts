@@ -1157,7 +1157,6 @@ export class LiveActivityService {
     if (now - this.lastWidgetSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
       return;
     }
-    this.lastWidgetSyncAt = now;
 
     try {
       const lines: string[] = (selectedLines && selectedLines.length > 0)
@@ -1191,18 +1190,17 @@ export class LiveActivityService {
             status: s.status,
             severity: s.severity,
           }));
-        statusesJson = JSON.stringify(filteredStatuses);
-      } else {
-        const baselineStatuses: WidgetLineStatusPayload[] = linesArray.map(l => ({
-          id: l.id,
-          name: l.name,
-          status: 'Good Service',
-          severity: 10,
-        }));
-        statusesJson = JSON.stringify(baselineStatuses);
+        // No live status snapshot means NO status write. The widget must fall
+        // back to its own fetch rather than render a fabricated Good Service.
+        if (filteredStatuses.length > 0) {
+          statusesJson = JSON.stringify(filteredStatuses);
+        }
       }
 
       await nativeModule.syncWidgetCache(linesJson, statusesJson);
+      // Only a successful native write earns the debounce window; a failed or
+      // malformed call must not block the next real sync for 30 seconds.
+      this.lastWidgetSyncAt = now;
       console.log('[LiveActivityService] Synced widget pre-warmed snapshot cache.');
     } catch (e) {
       console.error('[LiveActivityService] syncWidgetCache failed:', e);

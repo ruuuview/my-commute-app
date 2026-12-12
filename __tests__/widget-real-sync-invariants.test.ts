@@ -146,21 +146,21 @@ describe('Widget real-sync invariants', () => {
     ]);
     expect(statusesJson1).toBe('');
 
-    // 2b. Lines-only debounce blocks immediate redundant lines-only call
-    await LiveActivityService.syncWidgetCache(['jubilee']);
+    // 2b. Lines-only debounce blocks immediate redundant lines-only call when lines did not change
+    await LiveActivityService.syncWidgetCache(['jubilee', 'Hammersmith & City']);
     expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(1);
 
     // 2c. Lines-only debounce must NOT block an incoming status-bearing sync,
     // and rejected write MUST NOT stamp status debounce so next retry fires immediately
     await LiveActivityService.syncWidgetCache(
-      ['jubilee'],
+      ['jubilee', 'Hammersmith & City'],
       [{ id: 'jubilee', name: 'Jubilee', status: 'Minor Delays', severity: 9 }]
     );
     expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(2);
 
     // Immediate retry after failure succeeds because failed call did not stamp debounce
     await LiveActivityService.syncWidgetCache(
-      ['jubilee'],
+      ['jubilee', 'Hammersmith & City'],
       [{ id: 'jubilee', name: 'Jubilee', status: 'Minor Delays', severity: 9 }]
     );
     expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(3);
@@ -169,9 +169,9 @@ describe('Widget real-sync invariants', () => {
       { id: 'jubilee', name: 'Jubilee', status: 'Minor Delays', severity: 9 },
     ]);
 
-    // Immediate redundant status call IS debounced after a successful status write
+    // Immediate redundant status call IS debounced after a successful status write when lines are unchanged
     await LiveActivityService.syncWidgetCache(
-      ['jubilee'],
+      ['jubilee', 'Hammersmith & City'],
       [{ id: 'jubilee', name: 'Jubilee', status: 'Severe Delays', severity: 6 }]
     );
     expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(3);
@@ -365,5 +365,45 @@ describe('Widget real-sync invariants', () => {
       expect(swiftRank).toBe(feRank);
       expect(beRank).toBe(feRank);
     }
+  });
+
+  test('8. removing or changing selectedLines bypasses 30s debounce immediately and clears empty selection cleanly', async () => {
+    const mockNative = { syncWidgetCache: jest.fn().mockResolvedValue(undefined) };
+    LiveActivityService._setNativeModuleForTesting(mockNative);
+
+    // Populate live statuses in store so syncToWidget can carry real statuses too
+    useLineDataStore.getState().setLines([
+      { id: 'central', name: 'Central', color: '#E32017', status: 'Minor Delays', status_severity: 9 },
+      { id: 'dlr', name: 'DLR', color: '#00A4A7', status: 'Good Service', status_severity: 10 },
+      { id: 'elizabeth', name: 'Elizabeth line', color: '#6950A1', status: 'Good Service', status_severity: 10 },
+    ]);
+
+    // 8a. Initial sync with 3 lines (sets debounce clocks)
+    await LiveActivityService.syncWidgetCache(
+      ['central', 'dlr', 'elizabeth'],
+      [
+        { id: 'central', name: 'Central', status: 'Minor Delays', severity: 9 },
+        { id: 'dlr', name: 'DLR', status: 'Good Service', severity: 10 },
+        { id: 'elizabeth', name: 'Elizabeth line', status: 'Good Service', severity: 10 },
+      ]
+    );
+    expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(1);
+
+    // 8b. User removes 'elizabeth' 10ms later -> MUST bypass 30s debounce immediately!
+    await LiveActivityService.syncWidgetCache(['central', 'dlr']);
+    expect(mockNative.syncWidgetCache).toHaveBeenCalledTimes(2);
+    const [linesJsonAfterRemove] = mockNative.syncWidgetCache.mock.calls[1];
+    expect(JSON.parse(linesJsonAfterRemove).map((l: any) => l.id)).toEqual(['central', 'dlr']);
+
+    // 8c. User removes remaining lines via toggleLine -> must write '[]', never resurrect prior line
+    useUserPreferencesStore.setState({ selectedLines: ['central'] });
+    await Promise.resolve();
+    mockNative.syncWidgetCache.mockClear();
+
+    useUserPreferencesStore.getState().toggleLine('central');
+    await Promise.resolve();
+    expect(mockNative.syncWidgetCache).toHaveBeenCalled();
+    const lastCall = mockNative.syncWidgetCache.mock.calls[mockNative.syncWidgetCache.mock.calls.length - 1];
+    expect(JSON.parse(lastCall[0])).toEqual([]);
   });
 });

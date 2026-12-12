@@ -187,6 +187,7 @@ export class LiveActivityService {
   private static lastDisruptedAtByLine: Record<string, number> = {};
   private static lastWidgetLinesSyncAt = 0;
   private static lastWidgetStatusesSyncAt = 0;
+  private static lastSyncedWidgetLinesJson = '';
   private static readonly WIDGET_RELOAD_DEBOUNCE_MS = 30_000;
   private static lastUpdatePayloadHashByCard: Record<string, string> = {};
   private static lastUpdateTimeByCard: Record<string, number> = {};
@@ -1163,24 +1164,12 @@ export class LiveActivityService {
       return;
     }
 
-    const now = Date.now();
-    const hasCustomStatuses = Boolean(customStatuses && customStatuses.length > 0);
-    // Lines-only writes (e.g. store hydration / selection changes) must never
-    // suppress a subsequent real-status snapshot within the 30s window.
-    if (hasCustomStatuses) {
-      if (now - this.lastWidgetStatusesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
-        return;
-      }
-    } else if (now - this.lastWidgetLinesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
-      return;
-    }
-
     try {
-      const lines: string[] = (selectedLines && selectedLines.length > 0)
+      const lines: string[] = Array.isArray(selectedLines)
         ? selectedLines
         : (getUserPreferencesStore()?.getState?.()?.selectedLines || []);
 
-      const linesArray: SavedLinePayload[] = (lines && lines.length > 0)
+      const linesArray: SavedLinePayload[] = lines.length > 0
         ? lines.map(rawId => ({
             id: normaliseLineId(rawId).cleanLineId,
             name: tflCapitalise(rawId),
@@ -1195,6 +1184,20 @@ export class LiveActivityService {
       }
 
       const linesJson = JSON.stringify(linesArray);
+      const linesChanged = linesJson !== this.lastSyncedWidgetLinesJson;
+      const now = Date.now();
+      const hasCustomStatuses = Boolean(customStatuses && customStatuses.length > 0);
+      // Selected-line mutations (add/remove/reorder) must always flush immediately;
+      // otherwise debounce steady-state refreshes cleanly by kind.
+      if (!linesChanged) {
+        if (hasCustomStatuses) {
+          if (now - this.lastWidgetStatusesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
+            return;
+          }
+        } else if (now - this.lastWidgetLinesSyncAt < this.WIDGET_RELOAD_DEBOUNCE_MS) {
+          return;
+        }
+      }
 
       let statusesJson = '';
       if (customStatuses && customStatuses.length > 0) {
@@ -1217,6 +1220,7 @@ export class LiveActivityService {
       await nativeModule.syncWidgetCache(linesJson, statusesJson);
       // Only a successful native write earns the debounce window; a failed or
       // malformed call must not block the next real sync for 30 seconds.
+      this.lastSyncedWidgetLinesJson = linesJson;
       if (statusesJson) {
         this.lastWidgetStatusesSyncAt = now;
       } else {
@@ -1575,6 +1579,7 @@ export class LiveActivityService {
     this.lastSentTierByLine = {};
     this.lastWidgetLinesSyncAt = 0;
     this.lastWidgetStatusesSyncAt = 0;
+    this.lastSyncedWidgetLinesJson = '';
     this.cachedDeviceIdentity = null;
   }
 

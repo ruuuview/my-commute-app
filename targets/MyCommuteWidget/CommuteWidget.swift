@@ -639,17 +639,18 @@ struct OtherLinesPanelView: View {
                 .padding(.top, 6)
                 .padding(.leading, 10)
 
-            Spacer(minLength: 2)
-
             // Without severity sorting, a cap can hide the disrupted line behind three good-service
             // rows — the tightening keeps all 4 lines visible. The cap arrives only with the sort, in the deferred cycle.
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(lines.prefix(4)) { line in LineRowView(line: line, theme: theme) }
             }
+            .padding(.top, 6)
             .padding(.leading, 10)
             .padding(.bottom, 6)
+
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

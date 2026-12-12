@@ -94,4 +94,19 @@ describe('Widget Sync & Line Parity Invariants', () => {
     expect(serviceCode).toContain('const isMalformed = linesArray.some');
     expect(serviceCode).toContain('Blocked malformed widget payload from poisoning App Group');
   });
+
+  test('10. OtherLinesPanelView top-aligns rows directly below header with trailing Spacer', () => {
+    const swiftCode = fs.readFileSync(widgetPath, 'utf8');
+    const panelStart = swiftCode.indexOf('struct OtherLinesPanelView: View');
+    const panelEnd = swiftCode.indexOf('struct SmallPriorityView: View');
+    expect(panelStart).toBeGreaterThan(-1);
+    expect(panelEnd).toBeGreaterThan(panelStart);
+
+    const panelBody = swiftCode.slice(panelStart, panelEnd);
+    const forEachIdx = panelBody.indexOf('ForEach(lines.prefix(4))');
+    const spacerIdx = panelBody.indexOf('Spacer(');
+    expect(forEachIdx).toBeGreaterThan(-1);
+    expect(spacerIdx).toBeGreaterThan(forEachIdx);
+    expect(panelBody).toContain('alignment: .topLeading');
+  });
 });

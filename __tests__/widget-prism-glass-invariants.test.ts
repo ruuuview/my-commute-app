@@ -1,0 +1,106 @@
+// frontend/__tests__/widget-prism-glass-invariants.test.ts
+// ==============================================================================
+// Widget Prism Glass & White-Disc Invariants.
+//
+// Static guards for the Home Screen widget chassis:
+//   1. No opaque Color.black slab survives in the Home Screen content.
+//   2. SeverityLevel.statusAccentColor is the single traffic-light source.
+//   3. The single-material budget stays at <= 1 occurrence.
+//   4. Background rendering is gated on widgetRenderingMode == .fullColor,
+//      with an explicit iOS 16 fallback and a Color.clear Clear/Tinted mode.
+//   5. StatusIcon keeps the crisp white enamel disc; accent mode uses
+//      .widgetAccentable() inside a translucent ring.
+//   6. Rule 11 geometry (1pt dividers), no minHeight: 44, no raw emoji.
+// ==============================================================================
+
+import fs from 'fs';
+import path from 'path';
+
+describe('Widget Prism Glass & White-Disc Invariants', () => {
+  const widgetPath = path.resolve(__dirname, '../targets/MyCommuteWidget/CommuteWidget.swift');
+  const source = fs.readFileSync(widgetPath, 'utf8');
+
+  const slice = (startMarker: string, endMarker: string) => {
+    const start = source.indexOf(startMarker);
+    const end = source.indexOf(endMarker, start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    return source.slice(start, end);
+  };
+
+  const premium = slice('struct CommutePremiumEntryView: View', 'struct DashboardView: View');
+  const severity = slice('enum SeverityLevel', 'struct TfLLine: Decodable');
+  const statusIcon = slice('struct StatusIcon: View', 'struct DebugView: View');
+  const container = slice(
+    'struct ContainerBackgroundModifier: ViewModifier',
+    'struct PrismTextContrastModifier'
+  );
+  const dashboard = slice('struct DashboardView: View', 'struct PriorityView: View');
+
+  test('1. Home Screen content renders no opaque slab or legacy gradient', () => {
+    expect(premium).not.toContain('gradientColors');
+    expect(premium).not.toContain('LinearGradient');
+    expect(source).not.toContain('gradientColors');
+  });
+
+  test('2. SeverityLevel.statusAccentColor is the single traffic-light source', () => {
+    expect(severity).toContain('var statusAccentColor: Color');
+    expect(severity).not.toContain('iconColor');
+    expect(severity).not.toContain('Color.black');
+    expect(severity).toContain('#30D158');
+    expect(severity).toContain('#FFB000');
+    expect(severity).toContain('#FF3B30');
+    expect(severity).toContain('var edgeBleedOpacity: Double');
+    expect(severity).toContain('var rimPeakOpacity: Double');
+    expect(severity).toContain('var rimLineWidth: CGFloat');
+    expect(severity).toContain('return .primary');
+    expect(severity).toContain('return .secondary');
+    expect(severity).toContain('Color.primary.opacity(0.14)');
+  });
+
+  test('3. single-material budget is at most one occurrence', () => {
+    const matches = source.match(/ultraThinMaterial/g) ?? [];
+    expect(matches.length).toBeLessThanOrEqual(1);
+    expect(matches.length).toBe(1);
+  });
+
+  test('4. container background gates material on renderingMode and keeps iOS 16 symmetry', () => {
+    expect(container).toContain('@Environment(\\.widgetRenderingMode)');
+    expect(container).toContain('if renderingMode == .fullColor');
+    expect(container).toContain('Color.clear');
+    expect(container).toContain('ContainerRelativeShape()');
+    expect(container).toContain('.strokeBorder(');
+    expect(container).toContain('if isAccessory');
+    expect(container).toContain('content.containerBackground(for: .widget)');
+    expect(container).toContain('content.background(homeBackground)');
+    expect(container).toContain('#available(iOS 17.0, *)');
+
+    const materialIndex = container.indexOf('.ultraThinMaterial');
+    const gateIndex = container.indexOf('if renderingMode == .fullColor');
+    expect(materialIndex).toBeGreaterThan(gateIndex);
+  });
+
+  test('5. StatusIcon preserves the white disc and accents only in Clear/Tinted modes', () => {
+    expect(statusIcon).toContain('.fill(Color.white)');
+    expect(statusIcon).toContain('level.statusAccentColor');
+    expect(statusIcon).toContain('.widgetAccentable()');
+    expect(statusIcon).toContain('if renderingMode == .fullColor');
+    expect(statusIcon).toContain('Color.black.opacity(0.14)');
+    expect(statusIcon).toContain('Color.primary.opacity(0.14)');
+  });
+
+  test('6. Rule 11 geometry, canvas budget, and emoji ban stay intact', () => {
+    expect(dashboard).toContain('.frame(width: 1)');
+    expect(dashboard).toContain('.frame(height: 1)');
+    expect(source).not.toContain('minHeight: 44');
+    for (const emoji of ['⚠️', '🚆', '✓', '🚇', '❌']) {
+      expect(source).not.toContain(emoji);
+    }
+  });
+
+  test('7. Home Screen gets a container background while accessories stay clear', () => {
+    const accessoryModifiers = premium.match(/isAccessory: true/g) ?? [];
+    expect(accessoryModifiers.length).toBe(3);
+    expect(premium).toContain('isAccessory: false');
+  });
+});

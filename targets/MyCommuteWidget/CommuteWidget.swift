@@ -57,42 +57,53 @@ enum SeverityLevel {
         }
     }
 
-    var gradientColors: [Color] {
-        switch self {
-        case .good:
-            return [Color(red: 13.0/255.0, green: 92.0/255.0, blue: 46.0/255.0), Color.black]
-        case .minor:
-            return [Color(red: 122.0/255.0, green: 74.0/255.0, blue: 0.0/255.0), Color.black]
-        case .severe:
-            return [Color(red: 122.0/255.0, green: 14.0/255.0, blue: 14.0/255.0), Color.black]
-        case .suspended:
-            return [Color(red: 92.0/255.0, green: 10.0/255.0, blue: 10.0/255.0), Color.black]
-        }
-    }
-
-    var iconColor: Color {
+    /// Single source of truth for the status glyph and the boundary prism rim.
+    var statusAccentColor: Color {
         switch self {
         case .good:
             return Color(red: 48.0/255.0, green: 209.0/255.0, blue: 88.0/255.0) // #30D158
         case .minor:
             return Color(red: 255.0/255.0, green: 176.0/255.0, blue: 0.0/255.0) // #FFB000
-        case .severe:
-            return Color(red: 255.0/255.0, green: 59.0/255.0, blue: 48.0/255.0) // #FF3B30
-        case .suspended:
+        case .severe, .suspended:
             return Color(red: 255.0/255.0, green: 59.0/255.0, blue: 48.0/255.0) // #FF3B30
         }
     }
 
+    var edgeBleedOpacity: Double {
+        switch self {
+        case .good: return 0.10
+        case .minor: return 0.15
+        case .severe: return 0.20
+        case .suspended: return 0.22
+        }
+    }
+
+    var rimPeakOpacity: Double {
+        switch self {
+        case .good: return 0.58
+        case .minor: return 0.78
+        case .severe: return 0.90
+        case .suspended: return 0.95
+        }
+    }
+
+    var rimLineWidth: CGFloat {
+        switch self {
+        case .good: return 1.25
+        case .minor, .severe, .suspended: return 1.50
+        }
+    }
+
     var textColor: Color {
-        return .white
+        return .primary
     }
 
     var secondaryTextColor: Color {
-        return .white.opacity(0.60)
+        return .secondary
     }
 
     var dividerColor: Color {
-        return .white.opacity(0.12)
+        return Color.primary.opacity(0.14)
     }
 }
 
@@ -448,11 +459,11 @@ struct WidgetRefreshButtonStyle: ButtonStyle {
             .padding(.vertical, isStale ? 6 : 5)
             .background(
                 Capsule()
-                    .fill(Color.white.opacity(isStale ? (configuration.isPressed ? 0.35 : 0.22) : (configuration.isPressed ? 0.18 : 0.08)))
+                    .fill(Color.primary.opacity(isStale ? (configuration.isPressed ? 0.35 : 0.22) : (configuration.isPressed ? 0.18 : 0.08)))
             )
             .overlay(
                 Capsule()
-                    .stroke(Color.white.opacity(isStale ? 0.40 : 0.16), lineWidth: 0.5)
+                    .stroke(Color.primary.opacity(isStale ? 0.40 : 0.16), lineWidth: 0.5)
             )
             .scaleEffect(configuration.isPressed ? 0.88 : 1.0)
             .opacity(configuration.isPressed ? 0.8 : 1.0)
@@ -473,7 +484,7 @@ struct WidgetFooterView: View {
                 if entry.isFailure {
                     Image(systemName: "exclamationmark.circle")
                         .font(.system(size: 9, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.9))
+                        .foregroundColor(Color.primary.opacity(0.82))
                 } else if entry.isStale {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.system(size: 9, weight: .semibold))
@@ -484,13 +495,13 @@ struct WidgetFooterView: View {
                     (Text("Updated ") + Text(fetchDate, style: .relative) + Text(" ago"))
                         .font(.system(size: WidgetMetrics.footerFontSize, weight: .medium))
                         .monospacedDigit()
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 } else {
                     Text("Tap ↻ to check")
                         .font(.system(size: WidgetMetrics.footerFontSize, weight: .medium))
-                        .foregroundColor(.white.opacity(0.85))
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
                 }
@@ -502,7 +513,7 @@ struct WidgetFooterView: View {
                 Button(intent: RefreshCommuteIntent()) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: isStale ? 10 : 9, weight: .bold))
-                        .foregroundColor(isStale ? .white : .white.opacity(0.85))
+                        .foregroundColor(isStale ? Color.primary : Color.secondary)
                         .symbolEffect(.bounce, value: entry.date)
                 }
                 .buttonStyle(WidgetRefreshButtonStyle(isStale: isStale))
@@ -523,34 +534,30 @@ struct CommutePremiumEntryView: View {
         switch family {
         case .accessoryInline:
             AccessoryInlineView(entry: entry)
-                .modifier(ContainerBackgroundModifier())
+                .modifier(ContainerBackgroundModifier(level: entry.overallLevel, isAccessory: true))
         case .accessoryCircular:
             AccessoryCircularView(entry: entry)
-                .modifier(ContainerBackgroundModifier())
+                .modifier(ContainerBackgroundModifier(level: entry.overallLevel, isAccessory: true))
         case .accessoryRectangular:
             AccessoryRectangularView(entry: entry)
-                .modifier(ContainerBackgroundModifier())
+                .modifier(ContainerBackgroundModifier(level: entry.overallLevel, isAccessory: true))
         default:
-            ZStack {
-                LinearGradient(colors: entry.overallLevel.gradientColors, startPoint: .topLeading, endPoint: .bottomTrailing)
-
-                // Content layer
-                Group {
-                    if let msg = entry.debugMessage, entry.lines.isEmpty {
-                        DebugView(message: msg, theme: entry.overallLevel)
-                    } else if entry.lines.isEmpty {
-                        EmptyStateView(theme: entry.overallLevel)
+            Group {
+                if let msg = entry.debugMessage, entry.lines.isEmpty {
+                    DebugView(message: msg, theme: entry.overallLevel)
+                } else if entry.lines.isEmpty {
+                    EmptyStateView(theme: entry.overallLevel)
+                } else {
+                    if family == .systemSmall, let worst = entry.worstLine {
+                        SmallPriorityView(line: worst, theme: entry.overallLevel, entry: entry)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
-                        if family == .systemSmall, let worst = entry.worstLine {
-                            SmallPriorityView(line: worst, theme: entry.overallLevel, entry: entry)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else {
-                            DashboardView(entry: entry, theme: entry.overallLevel)
-                        }
+                        DashboardView(entry: entry, theme: entry.overallLevel)
                     }
                 }
             }
-            .modifier(ContainerBackgroundModifier())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(ContainerBackgroundModifier(level: entry.overallLevel, isAccessory: false))
         }
     }
 }
@@ -577,7 +584,7 @@ struct DashboardView: View {
             }
 
             Rectangle()
-                .fill(entry.isStale ? Color.white.opacity(0.3) : theme.dividerColor)
+                .fill(entry.isStale ? Color.primary.opacity(0.3) : theme.dividerColor)
                 .frame(height: 1)
                 .padding(.horizontal, 10)
 
@@ -585,6 +592,7 @@ struct DashboardView: View {
                 .layoutPriority(1)
         }
         .padding(.horizontal, 4)
+        .modifier(PrismTextContrastModifier())
         .widgetURL(URL(string: "mycommute://"))
     }
 }
@@ -609,6 +617,7 @@ struct PriorityView: View {
                         .font(.system(size: WidgetMetrics.lineNameMedium, weight: .bold))
                         .foregroundColor(theme.textColor)
                         .lineLimit(1).minimumScaleFactor(0.7)
+                        .widgetAccentable()
                     Text(line.status)
                         .font(.system(size: WidgetMetrics.lineStatusMedium, weight: .semibold))
                         .foregroundColor(theme.secondaryTextColor)
@@ -691,6 +700,7 @@ struct SmallPriorityView: View {
                 .layoutPriority(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .modifier(PrismTextContrastModifier())
         .widgetURL(URL(string: "mycommute://"))
         .accessibilityElement(children: .combine)
         .accessibilityLabel(line.name + " line priority: " + line.status)
@@ -732,20 +742,77 @@ struct StatusIcon: View {
     }
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(Color.white)
-                .frame(width: size, height: size)
+        if #available(iOS 18.0, *) {
+            RenderingModeProxy(level: level, size: size, iconName: iconName)
+        } else {
+            WhiteDiscIcon(level: level, size: size, iconName: iconName)
+        }
+    }
 
-            if level == .suspended {
-                Circle()
-                    .stroke(Color.black, lineWidth: size * 0.05)
-                    .frame(width: size, height: size)
+    @available(iOS 18.0, *)
+    private struct RenderingModeProxy: View {
+        let level: SeverityLevel
+        let size: CGFloat
+        let iconName: String
+
+        @Environment(\.widgetRenderingMode) private var renderingMode
+
+        var body: some View {
+            if renderingMode == .fullColor {
+                WhiteDiscIcon(level: level, size: size, iconName: iconName)
+            } else {
+                AccentedIcon(level: level, size: size, iconName: iconName)
             }
+        }
+    }
 
-            Image(systemName: iconName)
-                .font(.system(size: size * 0.45, weight: .black))
-                .foregroundColor(level.iconColor)
+    private struct WhiteDiscIcon: View {
+        let level: SeverityLevel
+        let size: CGFloat
+        let iconName: String
+
+        var body: some View {
+            ZStack {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: size, height: size)
+
+                if level == .suspended {
+                    Circle()
+                        .stroke(Color.black, lineWidth: size * 0.05)
+                        .frame(width: size, height: size)
+                } else {
+                    Circle()
+                        .stroke(Color.black.opacity(0.14), lineWidth: 0.5)
+                        .frame(width: size, height: size)
+                }
+
+                Image(systemName: iconName)
+                    .font(.system(size: size * 0.45, weight: .black))
+                    .foregroundColor(level.statusAccentColor)
+            }
+        }
+    }
+
+    private struct AccentedIcon: View {
+        let level: SeverityLevel
+        let size: CGFloat
+        let iconName: String
+
+        var body: some View {
+            ZStack {
+                Circle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: size, height: size)
+
+                Circle()
+                    .stroke(Color.primary.opacity(0.28), lineWidth: 0.5)
+                    .frame(width: size, height: size)
+
+                Image(systemName: iconName)
+                    .font(.system(size: size * 0.45, weight: .black))
+                    .widgetAccentable()
+            }
         }
     }
 }
@@ -755,7 +822,7 @@ struct DebugView: View {
     let theme: SeverityLevel
     var body: some View {
         VStack(spacing: 6) {
-            Image(systemName: "exclamationmark.circle").foregroundColor(.white.opacity(0.85)).font(.title3)
+            Image(systemName: "exclamationmark.circle").foregroundColor(Color.primary.opacity(0.85)).font(.title3)
             Text(message).font(.system(size: 9, weight: .medium, design: .monospaced)).foregroundColor(theme.textColor).multilineTextAlignment(.center).padding(.horizontal, 10)
         }
     }
@@ -1113,11 +1180,138 @@ struct AccessoryRectangularView: View {
 }
 
 struct ContainerBackgroundModifier: ViewModifier {
+    let level: SeverityLevel
+    let isAccessory: Bool
+
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
-            content.containerBackground(for: .widget) { Color.clear }
+            content.containerBackground(for: .widget) { containerSurface }
+        } else {
+            if isAccessory {
+                content
+            } else {
+                content.background(homeBackground)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var containerSurface: some View {
+        if isAccessory {
+            Color.clear
+        } else {
+            homeBackground
+        }
+    }
+
+    @ViewBuilder
+    private var homeBackground: some View {
+        if #available(iOS 18.0, *) {
+            RenderingModeSurface(level: level)
+        } else {
+            FullColorPrismBackground(level: level)
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private struct RenderingModeSurface: View {
+        let level: SeverityLevel
+
+        @Environment(\.widgetRenderingMode) private var renderingMode
+
+        var body: some View {
+            if renderingMode == .fullColor {
+                FullColorPrismBackground(level: level)
+            } else {
+                ClearModePrismBackground()
+            }
+        }
+    }
+
+    private struct FullColorPrismBackground: View {
+        let level: SeverityLevel
+
+        var body: some View {
+            ZStack {
+                Rectangle().fill(.ultraThinMaterial)
+
+                LinearGradient(
+                    colors: [
+                        level.statusAccentColor.opacity(level.edgeBleedOpacity),
+                        level.statusAccentColor.opacity(0.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: UnitPoint(x: 0.60, y: 0.60)
+                )
+
+                ContainerRelativeShape()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.65),
+                                level.statusAccentColor.opacity(level.rimPeakOpacity),
+                                Color.primary.opacity(0.08),
+                                Color.white.opacity(0.32),
+                                level.statusAccentColor.opacity(level.rimPeakOpacity * 0.65)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: level.rimLineWidth
+                    )
+            }
+        }
+    }
+
+    private struct ClearModePrismBackground: View {
+        var body: some View {
+            ZStack {
+                Color.clear
+
+                ContainerRelativeShape()
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [
+                                Color.white.opacity(0.45),
+                                Color.white.opacity(0.08),
+                                Color.white.opacity(0.25)
+                            ],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.0
+                    )
+            }
+        }
+    }
+}
+
+struct PrismTextContrastModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            RenderingModeProxy(wrapped: content, colorScheme: colorScheme)
+        } else if colorScheme == .dark {
+            content.shadow(color: Color.black.opacity(0.32), radius: 1.5, x: 0, y: 0.5)
         } else {
             content
+        }
+    }
+
+    @available(iOS 18.0, *)
+    private struct RenderingModeProxy<Wrapped: View>: View {
+        let wrapped: Wrapped
+        let colorScheme: ColorScheme
+
+        @Environment(\.widgetRenderingMode) private var renderingMode
+
+        var body: some View {
+            if colorScheme == .dark && renderingMode == .fullColor {
+                wrapped.shadow(color: Color.black.opacity(0.32), radius: 1.5, x: 0, y: 0.5)
+            } else {
+                wrapped
+            }
         }
     }
 }

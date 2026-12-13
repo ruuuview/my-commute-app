@@ -11,6 +11,12 @@
 //   5. StatusIcon keeps the crisp white enamel disc; accent mode uses
 //      .widgetAccentable() inside a translucent ring.
 //   6. Rule 11 geometry (1pt dividers), no minHeight: 44, no raw emoji.
+//   7. Default mode locks .dark only for .fullColor content, so the shared
+//      .primary/.secondary tokens render white ink on smoked glass while
+//      Clear/Tinted keeps the system scheme.
+//   8. Reduce Transparency falls back to opaque #1C1C1E slate.
+//   9. The Default surface keeps the diagonal specular sheen, severity corner
+//      glow, and prism rim, and never reintroduces the #12141A scrim.
 // ==============================================================================
 
 import fs from 'fs';
@@ -38,6 +44,14 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
   const clearMode = slice(
     'private struct ClearModePrismBackground: View',
     'struct PrismTextContrastModifier'
+  );
+  const fullColor = slice(
+    'private struct FullColorPrismBackground: View',
+    'private struct ClearModePrismBackground: View'
+  );
+  const darkProxy = slice(
+    'private struct FullColorDarkContentProxy',
+    'private var containerSurface'
   );
   const smallPriority = slice('struct SmallPriorityView: View', 'struct LineRowView: View');
   const dashboard = slice('struct DashboardView: View', 'struct PriorityView: View');
@@ -110,5 +124,33 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
     const accessoryModifiers = premium.match(/isAccessory: true/g) ?? [];
     expect(accessoryModifiers.length).toBe(3);
     expect(premium).toContain('isAccessory: false');
+  });
+
+  test('8. fullColor locks a dark environment while Clear keeps the system scheme', () => {
+    expect(darkProxy).toContain('private struct FullColorDarkContentProxy<Wrapped: View>: View');
+    expect(darkProxy).toContain('@Environment(\\.widgetRenderingMode)');
+    expect(darkProxy).toContain('if renderingMode == .fullColor');
+    expect(darkProxy).toContain('wrapped.environment(\\.colorScheme, .dark)');
+    expect(container).toContain('FullColorDarkContentProxy(wrapped: content)');
+    expect(container).toContain('content.background(homeBackground).environment(\\.colorScheme, .dark)');
+    expect(clearMode).not.toContain('environment(\\.colorScheme');
+  });
+
+  test('9. Reduce Transparency falls back to opaque slate', () => {
+    expect(container).toContain('@Environment(\\.accessibilityReduceTransparency)');
+    expect(container).toContain('if reduceTransparency');
+    expect(container).toContain('Color(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0)');
+  });
+
+  test('10. Option A lighting stack: diagonal sheen, severity glow, prism rim, no scrim', () => {
+    expect(fullColor).toContain('Color.white.opacity(0.18)');
+    expect(fullColor).toContain('Color.white.opacity(0.05)');
+    expect(fullColor).toContain('Color.clear');
+    expect(fullColor).toContain('level.statusAccentColor.opacity(level.edgeBleedOpacity)');
+    expect(fullColor).toContain('startPoint: .topLeading');
+    expect(fullColor).toContain('endPoint: .bottomTrailing');
+    expect(fullColor).toContain('endPoint: UnitPoint(x: 0.55, y: 0.55)');
+    expect(fullColor).not.toContain('18.0/255.0');
+    expect(fullColor).not.toContain('opacity(0.68)');
   });
 });

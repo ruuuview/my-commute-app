@@ -1186,23 +1186,42 @@ struct ContainerBackgroundModifier: ViewModifier {
 
     func body(content: Content) -> some View {
         if #available(iOS 17.0, *) {
-            content.containerBackground(for: .widget) { containerSurface }
+            if isAccessory {
+                content.containerBackground(for: .widget) { Color.clear }
+            } else if #available(iOS 18.0, *) {
+                FullColorDarkContentProxy(wrapped: content)
+                    .containerBackground(for: .widget) { containerSurface }
+            } else {
+                content
+                    .containerBackground(for: .widget) { containerSurface }
+                    .environment(\.colorScheme, .dark)
+            }
         } else {
             if isAccessory {
                 content
             } else {
-                content.background(homeBackground)
+                content.background(homeBackground).environment(\.colorScheme, .dark)
             }
         }
     }
 
-    @ViewBuilder
-    private var containerSurface: some View {
-        if isAccessory {
-            Color.clear
-        } else {
-            homeBackground
+    @available(iOS 18.0, *)
+    private struct FullColorDarkContentProxy<Wrapped: View>: View {
+        let wrapped: Wrapped
+
+        @Environment(\.widgetRenderingMode) private var renderingMode
+
+        var body: some View {
+            if renderingMode == .fullColor {
+                wrapped.environment(\.colorScheme, .dark)
+            } else {
+                wrapped
+            }
         }
+    }
+
+    private var containerSurface: some View {
+        homeBackground
     }
 
     @ViewBuilder
@@ -1232,35 +1251,67 @@ struct ContainerBackgroundModifier: ViewModifier {
     private struct FullColorPrismBackground: View {
         let level: SeverityLevel
 
+        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
         var body: some View {
             ZStack {
-                Rectangle().fill(.ultraThinMaterial)
+                if reduceTransparency {
+                    Color(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0) // #1C1C1E
 
-                LinearGradient(
-                    colors: [
-                        level.statusAccentColor.opacity(level.edgeBleedOpacity),
-                        level.statusAccentColor.opacity(0.0)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: UnitPoint(x: 0.60, y: 0.60)
-                )
-
-                ContainerRelativeShape()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.65),
-                                level.statusAccentColor.opacity(level.rimPeakOpacity),
-                                Color.primary.opacity(0.08),
-                                Color.white.opacity(0.32),
-                                level.statusAccentColor.opacity(level.rimPeakOpacity * 0.65)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: level.rimLineWidth
+                    LinearGradient(
+                        colors: [
+                            level.statusAccentColor.opacity(0.12),
+                            level.statusAccentColor.opacity(0.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: UnitPoint(x: 0.60, y: 0.60)
                     )
+
+                    ContainerRelativeShape()
+                        .strokeBorder(
+                            level.statusAccentColor.opacity(level.rimPeakOpacity),
+                            lineWidth: level.rimLineWidth
+                        )
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+
+                    LinearGradient(
+                        colors: [
+                            Color.white.opacity(0.18),
+                            Color.white.opacity(0.05),
+                            Color.clear
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: UnitPoint(x: 0.55, y: 0.55)
+                    )
+
+                    LinearGradient(
+                        colors: [
+                            level.statusAccentColor.opacity(level.edgeBleedOpacity),
+                            level.statusAccentColor.opacity(0.0)
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: UnitPoint(x: 0.60, y: 0.60)
+                    )
+
+                    ContainerRelativeShape()
+                        .strokeBorder(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(0.55),
+                                    level.statusAccentColor.opacity(level.rimPeakOpacity),
+                                    Color.white.opacity(0.10),
+                                    Color.white.opacity(0.28),
+                                    level.statusAccentColor.opacity(level.rimPeakOpacity * 0.60)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            ),
+                            lineWidth: level.rimLineWidth
+                        )
+                }
             }
+            .environment(\.colorScheme, .dark)
         }
     }
 

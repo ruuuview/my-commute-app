@@ -35,6 +35,11 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
     'struct ContainerBackgroundModifier: ViewModifier',
     'struct PrismTextContrastModifier'
   );
+  const clearMode = slice(
+    'private struct ClearModePrismBackground: View',
+    'struct PrismTextContrastModifier'
+  );
+  const smallPriority = slice('struct SmallPriorityView: View', 'struct LineRowView: View');
   const dashboard = slice('struct DashboardView: View', 'struct PriorityView: View');
 
   test('1. Home Screen content renders no opaque slab or legacy gradient', () => {
@@ -78,12 +83,15 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
     const materialIndex = container.indexOf('.ultraThinMaterial');
     const gateIndex = container.indexOf('if renderingMode == .fullColor');
     expect(materialIndex).toBeGreaterThan(gateIndex);
+    expect(clearMode).toContain('Color.clear');
+    expect(clearMode).not.toContain('.strokeBorder(');
   });
 
   test('5. StatusIcon preserves the white disc and accents only in Clear/Tinted modes', () => {
     expect(statusIcon).toContain('.fill(Color.white)');
     expect(statusIcon).toContain('level.statusAccentColor');
     expect(statusIcon).toContain('.widgetAccentable()');
+    expect(smallPriority).toContain('.widgetAccentable()');
     expect(statusIcon).toContain('if renderingMode == .fullColor');
     expect(statusIcon).toContain('Color.black.opacity(0.14)');
     expect(statusIcon).toContain('Color.primary.opacity(0.14)');

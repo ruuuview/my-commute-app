@@ -686,6 +686,7 @@ struct SmallPriorityView: View {
                         .font(.system(size: WidgetMetrics.lineNameSmall, weight: .bold))
                         .foregroundColor(theme.textColor)
                         .lineLimit(1).minimumScaleFactor(0.6)
+                        .widgetAccentable()
                     Text(line.status)
                         .font(.system(size: WidgetMetrics.lineStatusSmall, weight: .semibold))
                         .foregroundColor(theme.secondaryTextColor)
@@ -1265,23 +1266,7 @@ struct ContainerBackgroundModifier: ViewModifier {
 
     private struct ClearModePrismBackground: View {
         var body: some View {
-            ZStack {
-                Color.clear
-
-                ContainerRelativeShape()
-                    .strokeBorder(
-                        LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.45),
-                                Color.white.opacity(0.08),
-                                Color.white.opacity(0.25)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        ),
-                        lineWidth: 1.0
-                    )
-            }
+            Color.clear
         }
     }
 }

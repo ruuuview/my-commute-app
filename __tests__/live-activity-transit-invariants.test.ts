@@ -129,7 +129,7 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
 
     it('verifies DeliveryTrackView disruptionView uses AccentBar for line identity', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
-      expect(deliveryTrack).toContain('AccentBar(lineId: lineId, width: 3.5, height: 14)');
+      expect(deliveryTrack).toContain('AccentBar(lineId: lineId, width: 4, height: 16)');
     });
 
     it('verifies DeliveryTrackView defines DisruptionExpandedBottomView and guards lineId', () => {
@@ -220,12 +220,12 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
     it('verifies disruptionView places Line Identity + DisruptionStatusLabel in Top Row and HighlightedRerouteChip in Bottom Row', () => {
       const deliveryTrack = fs.readFileSync(deliveryTrackPath, 'utf8');
       expect(deliveryTrack).toContain('public struct DisruptionStatusLabel: View');
-      // Top row: Line identity (AccentBar + ViewThatFits with lineDisplayName & lineShortCode) on left, DisruptionStatusLabel on right
-      expect(deliveryTrack).toMatch(/HStack\(spacing: 7\)\s*\{\s*AccentBar\(lineId: lineId,\s*width:\s*3\.5,\s*height:\s*14\)[\s\S]*?ViewThatFits\(in: \.horizontal\)[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Text\(lineShortCode\)[\s\S]*?Spacer\(minLength: 6\)[\s\S]*?DisruptionStatusLabel\(state: state,\s*iconSize: 18\)/);
-      // Middle: Real TfL cause with lineLimit(3), truncationMode(.tail), fixedSize
-      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)[\s\S]*?\.lineLimit\(3\)[\s\S]*?\.truncationMode\(\.tail\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/);
-      // Bottom row: Spacer on left, HighlightedRerouteChip on bottom right
-      expect(deliveryTrack).toMatch(/HStack\s*\{\s*Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)\s*\}/);
+      // Top row: frosted header band with AccentBar + ViewThatFits identities on left, DisruptionStatusLabel on right
+      expect(deliveryTrack).toMatch(/HStack\(spacing: 8\)\s*\{\s*AccentBar\(lineId: lineId,\s*width:\s*4,\s*height:\s*16\)[\s\S]*?ViewThatFits\(in: \.horizontal\)[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Text\(lineShortCode\)[\s\S]*?Spacer\(minLength: 6\)[\s\S]*?DisruptionStatusLabel\(state: state,\s*iconSize: 18\)[\s\S]*?\}\s*\.padding\(\.horizontal, 10\)\s*\.padding\(\.vertical, 6\)\s*\.background\(Color\.white\.opacity\(0\.08\), in: RoundedRectangle\(cornerRadius: 10\)\)/);
+      // Middle: Real TfL cause with lineLimit(5), truncationMode(.tail), fixedSize
+      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)[\s\S]*?\.lineLimit\(5\)[\s\S]*?\.truncationMode\(\.tail\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/);
+      // Bottom row: calm arrival clock on left, Spacer, reroute chip on bottom right
+      expect(deliveryTrack).toMatch(/HStack\s*\{[\s\S]*?if let alertDate = alertArrivalDate[\s\S]*?Image\(systemName: "clock"\)[\s\S]*?alertDate\.formatted\(date: \.omitted, time: \.shortened\)[\s\S]*?Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)/);
     });
 
     it('verifies LockScreenView carries the whitelisted reroute deep link via widgetURL', () => {

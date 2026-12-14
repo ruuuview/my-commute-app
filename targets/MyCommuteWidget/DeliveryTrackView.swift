@@ -143,6 +143,7 @@ public struct HighlightedRerouteChip: View {
         .contentShape(Rectangle())
       }
       .fixedSize(horizontal: true, vertical: false)
+      .padding(.vertical, -7)
       .accessibilityLabel("View Reroute")
     }
   }
@@ -161,8 +162,16 @@ public struct DisruptionStatusLabel: View {
     self.iconSize = iconSize
   }
 
-  private var labelColor: Color {
-    disruptionSeverityColor(tier: state.severityTier)
+  private var pillFill: Color {
+    state.severityTier >= 2 ? Color(hex: 0xFF3B30).opacity(0.88) : Color(hex: 0xFFB000).opacity(0.92)
+  }
+
+  private var pillStroke: Color {
+    state.severityTier >= 2 ? Color(hex: 0xFF6961).opacity(0.60) : Color(hex: 0xFFD666).opacity(0.60)
+  }
+
+  private var pillForeground: Color {
+    state.severityTier >= 2 ? Color.white : Color.black
   }
 
   private var labelText: String {
@@ -174,16 +183,21 @@ public struct DisruptionStatusLabel: View {
   }
 
   public var body: some View {
-    HStack(spacing: 5) {
+    HStack(spacing: 6) {
       Text(labelText)
-        .font(.system(size: 12.5, weight: .semibold))
-        .foregroundColor(labelColor)
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundColor(pillForeground)
         .lineLimit(1)
         .minimumScaleFactor(0.8)
 
       WhiteDiscStatusIcon(severityTier: state.severityTier, size: iconSize)
         .accessibilityHidden(true)
     }
+    .padding(.leading, iconSize <= 16 ? 8 : 10)
+    .padding(.trailing, 4)
+    .padding(.vertical, 3)
+    .background(pillFill, in: Capsule())
+    .overlay(Capsule().stroke(pillStroke, lineWidth: 0.5))
     .layoutPriority(1)
   }
 }
@@ -240,40 +254,64 @@ public struct DeliveryTrackView: View {
   // Bottom row: Spacer() on left ── HighlightedRerouteChip(lineId: lineId) on bottom right.
   private var disruptionView: some View {
     VStack(alignment: .leading, spacing: 8) {
-      // Top row: Line accent bar + canonical line name / short code on left, DisruptionStatusLabel on right
-      HStack(spacing: 7) {
-        AccentBar(lineId: lineId, width: 3.5, height: 14)
+      // Top row: frosted header band with line accent bar + canonical name on left, DisruptionStatusLabel on right
+      HStack(spacing: 8) {
+        AccentBar(lineId: lineId, width: 4, height: 16)
           .accessibilityHidden(true)
         ViewThatFits(in: .horizontal) {
           Text(lineDisplayName)
-            .font(.system(size: 13, weight: .bold))
-            .foregroundColor(.white.opacity(0.9))
+            .font(.system(size: 15, weight: .bold))
+            .foregroundColor(.white)
             .lineLimit(1)
           Text(lineShortCode)
-            .font(.system(size: 13, weight: .bold))
-            .foregroundColor(.white.opacity(0.9))
+            .font(.system(size: 15, weight: .bold))
+            .foregroundColor(.white)
             .lineLimit(1)
         }
         Spacer(minLength: 6)
         DisruptionStatusLabel(state: state, iconSize: 18)
       }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(
+        RoundedRectangle(cornerRadius: 10)
+          .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+      )
 
       // Middle: Real TfL cause only — reason field first, zero fake fallback filler.
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
-          .font(.system(size: 12.5, weight: .medium))
+          .font(.system(size: 13, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
-          .lineLimit(3)
+          .lineSpacing(2)
+          .lineLimit(5)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      // Bottom row: Spacer on left, reroute chip on bottom right
+      // Bottom row: calm arrival clock on the left, reroute chip on the bottom right
       HStack {
+        if let alertDate = alertArrivalDate {
+          HStack(spacing: 4) {
+            Image(systemName: "clock")
+              .font(.system(size: 11, weight: .medium))
+            Text(alertDate.formatted(date: .omitted, time: .shortened))
+              .font(.system(size: 11.5, weight: .medium))
+              .monospacedDigit()
+          }
+          .foregroundColor(.white.opacity(0.55))
+          .accessibilityLabel("Alert arrived at \(alertDate.formatted(date: .omitted, time: .shortened))")
+        }
         Spacer()
         HighlightedRerouteChip(lineId: lineId)
       }
     }
+  }
+
+  private var alertArrivalDate: Date? {
+    let ts = state.etaTimestamp > 1_000_000_000 ? state.etaTimestamp : state.sessionStartTime
+    return ts > 1_000_000_000 ? Date(timeIntervalSince1970: TimeInterval(ts)) : nil
   }
 
   private var resolvedDisruptionCause: String? {
@@ -801,8 +839,8 @@ public struct DeliveryTrackView: View {
 /// - Strips redundant line prefixes: "Bakerloo Line: ", "Docklands Light Railway: ", "DLR: "
 /// - Strips redundant leading status headlines when followed by separator/parentheses (e.g. "Part Closure (No service...)" -> "No service...")
 /// - Preserves full authentic route bounds, closed stations, and times (does NOT strip "due to" and does NOT cut at the first period)
-/// - Enforces maximum budget of 230 characters with whole-word unicode ellipsis
-public func cleanDisruptionReason(_ raw: String, max: Int = 230) -> String? {
+/// - Enforces maximum budget of 260 characters, preferring a clean sentence boundary
+public func cleanDisruptionReason(_ raw: String, max: Int = 260) -> String? {
   var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !s.isEmpty else { return nil }
 
@@ -854,6 +892,15 @@ public func cleanDisruptionReason(_ raw: String, max: Int = 230) -> String? {
   s = f.uppercased() + s.dropFirst()
   if s.count > max {
     let trimmed = String(s.prefix(max))
+    if let lastSentence = trimmed.range(of: ". ", options: .backwards) {
+      let sentenceLength = trimmed.distance(from: trimmed.startIndex, to: lastSentence.upperBound)
+      if sentenceLength >= 120 {
+        let sentence = trimmed[..<lastSentence.upperBound].trimmingCharacters(in: .whitespacesAndNewlines)
+        if !sentence.isEmpty {
+          return sentence
+        }
+      }
+    }
     if let lastSpace = trimmed.lastIndex(of: " ") {
       s = String(trimmed[..<lastSpace]) + "…"
     } else {
@@ -970,7 +1017,8 @@ public struct DisruptionExpandedBottomView: View {
         Text(cause)
           .font(.system(size: 12, weight: .medium))
           .foregroundColor(.white.opacity(0.90))
-          .lineLimit(3)
+          .lineSpacing(1.5)
+          .lineLimit(4)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }

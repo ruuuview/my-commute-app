@@ -283,8 +283,8 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       const bottomViewBlock = deliveryTrackSwift.substring(
         deliveryTrackSwift.indexOf('struct DisruptionExpandedBottomView')
       );
-      expect(bottomViewBlock).toContain('.lineLimit(3)');
-      expect(bottomViewBlock).not.toContain('.lineLimit(2)');
+      expect(bottomViewBlock).toContain('.lineLimit(4)');
+      expect(bottomViewBlock).not.toContain('.lineLimit(3)');
     });
 
     it('verifies cleanDisruptionReason in Swift does not strip "due to" and does not cut at first period', () => {
@@ -303,8 +303,8 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       // Must NOT truncate at first period
       expect(fnBody).not.toContain('firstIndex(of: ".")');
 
-      // Must support full lockscreen / Live Activity budget of 230 characters
-      expect(fnBody).toContain('max: Int = 230');
+      // Must support full lockscreen / Live Activity budget of 260 characters
+      expect(fnBody).toContain('max: Int = 260');
     });
 
     it('verifies resolvedDisruptionHeadline prioritizes authentic specific status descriptions', () => {
@@ -368,6 +368,54 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       expect(serviceTs).toContain("'part_closure'");
       expect(serviceTs).toContain("'planned_closure'");
       expect(serviceTs).toContain("'part_suspended'");
+    });
+
+    it('verifies DisruptionStatusLabel renders a high-contrast capsule with white or black ink and the white disc', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const labelBlock = deliveryTrackSwift.substring(
+        deliveryTrackSwift.indexOf('public struct DisruptionStatusLabel: View'),
+        deliveryTrackSwift.indexOf('public struct DeliveryTrackView: View')
+      );
+
+      expect(labelBlock).toContain('pillFill');
+      expect(labelBlock).toContain('pillStroke');
+      expect(labelBlock).toContain('state.severityTier >= 2 ? Color.white : Color.black');
+      expect(labelBlock).toContain('.foregroundColor(pillForeground)');
+      expect(labelBlock).toContain('.background(pillFill, in: Capsule())');
+      expect(labelBlock).toContain('.overlay(Capsule().stroke(pillStroke, lineWidth: 0.5))');
+      expect(labelBlock).toContain('WhiteDiscStatusIcon(severityTier: state.severityTier, size: iconSize)');
+      expect(labelBlock).toContain('.layoutPriority(1)');
+    });
+
+    it('verifies Reroute chip keeps a 44pt target while negative vertical padding removes the dead band', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+      const chipBlock = deliveryTrackSwift.substring(
+        deliveryTrackSwift.indexOf('public struct HighlightedRerouteChip: View'),
+        deliveryTrackSwift.indexOf('public func disruptionSeverityColor')
+      );
+
+      expect(chipBlock).toContain('frame(minWidth: 44, minHeight: 44)');
+      expect(chipBlock).toContain('.padding(.vertical, -7)');
+      expect(chipBlock).toContain('.background(Color.white)');
+      expect(chipBlock).toContain('.foregroundColor(.black)');
+    });
+
+    it('verifies the calm arrival timestamp is static formatted time with zero timerInterval', () => {
+      const deliveryTrackSwift = fs.readFileSync(
+        path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
+        'utf8'
+      );
+
+      expect(deliveryTrackSwift).toContain('state.etaTimestamp > 1_000_000_000');
+      expect(deliveryTrackSwift).toContain('state.sessionStartTime');
+      expect(deliveryTrackSwift).toContain('alertDate.formatted(date: .omitted, time: .shortened)');
+      expect(deliveryTrackSwift).not.toContain('timerInterval');
     });
   });
 });

@@ -556,7 +556,8 @@ private struct LockScreenView: View {
     // Neutral glass: bare system activity background with a sharp 0.5pt white
     // rim. No line-color wash, no inner material overlays (Rule 5 / Rule 12).
     DeliveryTrackView(attributes: context.attributes, state: context.state, lineId: context.attributes.lineId)
-      .padding(14)
+      .padding(.horizontal, 14)
+      .padding(.vertical, 11)
       .overlay(
         ContainerRelativeShape()
           .stroke(Color.white.opacity(0.12), lineWidth: 0.5)

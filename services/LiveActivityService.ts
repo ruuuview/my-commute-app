@@ -24,7 +24,12 @@
  * ============================================================================
  */
 
-import { Platform } from 'react-native';
+import { AppState, Platform, type AppStateStatus } from 'react-native';
+
+declare global {
+  // Persists across Fast Refresh module re-evaluations to prevent duplicate AppState listeners.
+  var __myCommuteLiveActivityAppStateSub: { remove?: () => void } | undefined;
+}
 import { requireOptionalNativeModule } from 'expo-modules-core';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { createMMKV } from 'react-native-mmkv';
@@ -222,6 +227,7 @@ export class LiveActivityService {
   private static trailingFlushTimersByCard: Record<string, ReturnType<typeof setTimeout>> = {};
   private static lastSentTierByLine: Record<string, number> = {};
   private static tokenSubscriptions: { remove: () => void }[] = [];
+  private static appStateSubscription: { remove: () => void } | null = null;
   private static startupTokenRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private static flushTokenPromise: Promise<boolean> | null = null;
   private static latestActivityByJourney: Record<string, { activityId: string; seq: number }> = {};
@@ -435,13 +441,58 @@ export class LiveActivityService {
     }
   }
 
+  private static async recoverActiveLiveActivityTokens(source: 'startup' | 'foreground' = 'startup'): Promise<void> {
+    if (typeof getActiveLiveActivityTokens !== 'function') return;
+    try {
+      const entries = await getActiveLiveActivityTokens();
+      if (!Array.isArray(entries)) return;
+      for (const entry of entries) {
+        if (!entry?.token) continue;
+        if (this.isSupersededActivity(entry.journeyId, entry.activityId)) continue;
+        backgroundStorage.set('live_activity_token', entry.token);
+        void this.syncTokenToBackend('liveActivity', entry.token, entry.journeyId, entry.activityId);
+      }
+    } catch (e) {
+      console.warn(
+        `[LiveActivityService] ${source === 'foreground' ? 'Foreground' : 'Startup'} active Live Activity tokens query failed:`,
+        e
+      );
+    }
+  }
+
+  private static clearGlobalAppStateSubscription(): void {
+    const staleSub = globalThis.__myCommuteLiveActivityAppStateSub;
+    if (typeof staleSub?.remove === 'function') {
+      try {
+        staleSub.remove();
+      } catch {
+        // best effort cleanup
+      }
+    }
+    globalThis.__myCommuteLiveActivityAppStateSub = undefined;
+  }
+
+  private static ensureAppStateListener(): void {
+    if (this.appStateSubscription) return;
+    // Remove any stale listener left behind when Fast Refresh reloads this module
+    this.clearGlobalAppStateSubscription();
+    if (typeof AppState?.addEventListener !== 'function') return;
+    const sub = AppState.addEventListener('change', (state: AppStateStatus) => {
+      if (state !== 'active') return;
+      void this.flushPendingTokenSync();
+      void this.recoverActiveLiveActivityTokens('foreground');
+    });
+    this.appStateSubscription = sub;
+    globalThis.__myCommuteLiveActivityAppStateSub = sub;
+  }
+
   /**
    * Initialize dual-token listeners for APNs push updates.
    * Observed asynchronously on module mount.
    */
   static initTokenListeners(): void {
     if (Platform.OS !== 'ios') return;
-    if (this.tokenSubscriptions.length > 0) return;
+    if (this.tokenSubscriptions.length > 0 || this.appStateSubscription) return;
 
     try {
       const subStart = addPushToStartListener((event) => {
@@ -477,6 +528,7 @@ export class LiveActivityService {
     }
 
     // Flush any pending tokens and warm cached device auth identity for Widget/Intent App Group sync
+    this.ensureAppStateListener();
     void this.flushPendingTokenSync();
     void this.resolveDeviceIdentity();
 
@@ -512,21 +564,7 @@ export class LiveActivityService {
 
     queryStartupToken(retryDelays);
 
-    if (typeof getActiveLiveActivityTokens === 'function') {
-      void getActiveLiveActivityTokens()
-        .then((entries) => {
-          if (!Array.isArray(entries)) return;
-          for (const entry of entries) {
-            if (!entry?.token) continue;
-            if (this.isSupersededActivity(entry.journeyId, entry.activityId)) continue;
-            backgroundStorage.set('live_activity_token', entry.token);
-            void this.syncTokenToBackend('liveActivity', entry.token, entry.journeyId, entry.activityId);
-          }
-        })
-        .catch((e) => {
-          console.warn('[LiveActivityService] Startup active Live Activity tokens query failed:', e);
-        });
-    }
+    void this.recoverActiveLiveActivityTokens('startup');
   }
 
   private static async syncTokenToBackend(
@@ -1596,6 +1634,9 @@ export class LiveActivityService {
       sub.remove();
     }
     this.tokenSubscriptions = [];
+    this.appStateSubscription?.remove();
+    this.appStateSubscription = null;
+    this.clearGlobalAppStateSubscription();
   }
 
   /**

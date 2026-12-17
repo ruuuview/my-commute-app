@@ -72,6 +72,8 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
     expect(severity).toContain('var edgeBleedOpacity: Double');
     expect(severity).toContain('var rimPeakOpacity: Double');
     expect(severity).toContain('var rimLineWidth: CGFloat');
+    expect(severity).toContain('return 2.00');
+    expect(severity).toContain('return 1.00');
     expect(severity).toContain('return .primary');
     expect(severity).toContain('return .secondary');
     expect(severity).toContain('Color.primary.opacity(0.14)');
@@ -142,14 +144,18 @@ describe('Widget Prism Glass & White-Disc Invariants', () => {
     expect(container).toContain('Color(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0)');
   });
 
-  test('10. Option A lighting stack: diagonal sheen, severity glow, prism rim, no scrim', () => {
+  test('10. Smoked black glass stack: dark tint, diagonal sheen, severity glow, uniform status rim', () => {
+    expect(fullColor).toContain('Color.black.opacity(0.48)');
     expect(fullColor).toContain('Color.white.opacity(0.18)');
     expect(fullColor).toContain('Color.white.opacity(0.05)');
     expect(fullColor).toContain('Color.clear');
     expect(fullColor).toContain('level.statusAccentColor.opacity(level.edgeBleedOpacity)');
     expect(fullColor).toContain('startPoint: .topLeading');
-    expect(fullColor).toContain('endPoint: .bottomTrailing');
     expect(fullColor).toContain('endPoint: UnitPoint(x: 0.55, y: 0.55)');
+    expect(fullColor).toMatch(
+      /\.strokeBorder\(\s*level\.statusAccentColor\.opacity\(level\.rimPeakOpacity\),\s*lineWidth:\s*level\.rimLineWidth\s*\)/
+    );
+    expect(fullColor).not.toContain('Color.white.opacity(0.55)');
     expect(fullColor).not.toContain('18.0/255.0');
     expect(fullColor).not.toContain('opacity(0.68)');
   });

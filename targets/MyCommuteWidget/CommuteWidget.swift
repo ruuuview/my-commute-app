@@ -71,26 +71,26 @@ enum SeverityLevel {
 
     var edgeBleedOpacity: Double {
         switch self {
-        case .good: return 0.10
-        case .minor: return 0.15
-        case .severe: return 0.20
-        case .suspended: return 0.22
+        case .good: return 0.12
+        case .minor: return 0.18
+        case .severe: return 0.24
+        case .suspended: return 0.26
         }
     }
 
     var rimPeakOpacity: Double {
         switch self {
-        case .good: return 0.58
-        case .minor: return 0.78
-        case .severe: return 0.90
-        case .suspended: return 0.95
+        case .good: return 0.72
+        case .minor: return 0.88
+        case .severe: return 0.95
+        case .suspended: return 1.00
         }
     }
 
     var rimLineWidth: CGFloat {
         switch self {
-        case .good: return 1.25
-        case .minor, .severe, .suspended: return 1.50
+        case .good: return 1.50
+        case .minor, .severe, .suspended: return 2.00
         }
     }
 
@@ -1275,6 +1275,8 @@ struct ContainerBackgroundModifier: ViewModifier {
                 } else {
                     Rectangle().fill(.ultraThinMaterial)
 
+                    Color.black.opacity(0.48)
+
                     LinearGradient(
                         colors: [
                             Color.white.opacity(0.18),
@@ -1296,17 +1298,7 @@ struct ContainerBackgroundModifier: ViewModifier {
 
                     ContainerRelativeShape()
                         .strokeBorder(
-                            LinearGradient(
-                                colors: [
-                                    Color.white.opacity(0.55),
-                                    level.statusAccentColor.opacity(level.rimPeakOpacity),
-                                    Color.white.opacity(0.10),
-                                    Color.white.opacity(0.28),
-                                    level.statusAccentColor.opacity(level.rimPeakOpacity * 0.60)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
+                            level.statusAccentColor.opacity(level.rimPeakOpacity),
                             lineWidth: level.rimLineWidth
                         )
                 }

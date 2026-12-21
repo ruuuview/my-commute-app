@@ -803,9 +803,9 @@ struct StatusIcon: View {
 
                 if #available(iOS 18.0, *) {
                     Image(systemName: iconName)
+                        .widgetAccentedRenderingMode(.fullColor)
                         .font(.system(size: size * 0.45, weight: .black))
                         .foregroundColor(level.statusAccentColor)
-                        .widgetAccentedRenderingMode(.fullColor)
                 } else {
                     Image(systemName: iconName)
                         .font(.system(size: size * 0.45, weight: .black))

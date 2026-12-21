@@ -221,8 +221,8 @@ export const LineCard = memo(function LineCard({
       >
         {!reduceTransparency && (
           <BlurView
-            intensity={80}
-            tint="systemMaterialDark"
+            intensity={GLASS.blurIntensity}
+            tint={GLASS.blurTint}
             pointerEvents="none"
             style={StyleSheet.absoluteFillObject}
           />
@@ -231,7 +231,7 @@ export const LineCard = memo(function LineCard({
         {/* Specular top highlight falloff across upper curved surface */}
         {!reduceTransparency && (
           <LinearGradient
-            colors={['rgba(255, 255, 255, 0.08)', GLASS.specularEnd]}
+            colors={[GLASS.specularStart, GLASS.specularEnd]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={{
@@ -250,7 +250,7 @@ export const LineCard = memo(function LineCard({
         {/* Specular bottom catch-light sheen across lower curved surface */}
         {!reduceTransparency && (
           <LinearGradient
-            colors={[GLASS.specularEnd, 'rgba(255, 255, 255, 0.08)']}
+            colors={[GLASS.specularEnd, GLASS.specularStart]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={{

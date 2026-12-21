@@ -77,7 +77,7 @@ export const LiquidGlassView = memo(function LiquidGlassView({
         {/* Layer 2: Physical specular top sheen (simulates light refraction across curved glass) */}
         {specular && !reduceTransparency && (
           <LinearGradient
-            colors={['rgba(255, 255, 255, 0.08)', GLASS.specularEnd]}
+            colors={[GLASS.specularStart, GLASS.specularEnd]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={{

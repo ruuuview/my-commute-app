@@ -265,8 +265,6 @@ export function StationCard({
       <Animated.View style={!reducedMotion ? pressAnim.animatedStyle : undefined}>
         <LiquidGlassView
           borderRadius={16}
-          intensity={80}
-          tint="systemMaterialDark"
           style={styles.cardContainer}
           contentStyle={styles.cardInner}
         >

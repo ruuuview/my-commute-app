@@ -20,7 +20,7 @@ export const STATUS_GRADIENTS: Record<
     locations: [0, 0.28, 0.65, 1.0],
   },
   minor: {
-    colors: ['#965700', '#5C3400', '#231302', '#060300'],
+    colors: ['#B36200', '#6E3C00', '#291602', '#060300'],
     locations: [0, 0.28, 0.65, 1.0],
   },
   severe: {

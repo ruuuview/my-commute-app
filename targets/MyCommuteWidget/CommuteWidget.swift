@@ -75,7 +75,7 @@ enum SeverityLevel {
         case .good:
             return [Color(red: 13.0/255.0, green: 92.0/255.0, blue: 46.0/255.0), Color.black]
         case .minor:
-            return [Color(red: 158.0/255.0, green: 92.0/255.0, blue: 0.0/255.0), Color.black]
+            return [Color(red: 179.0/255.0, green: 98.0/255.0, blue: 0.0/255.0), Color.black]
         case .severe:
             return [Color(red: 122.0/255.0, green: 14.0/255.0, blue: 14.0/255.0), Color.black]
         case .suspended:

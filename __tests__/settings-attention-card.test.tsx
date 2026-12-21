@@ -179,12 +179,12 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
     const attentionCard = screen.getByTestId('settings-attention-card');
     const { bodyStyle, borderOverlayStyle } = extractGlassBodyAndBorder(attentionCard);
 
-    // Must match LiquidGlassView clear glass defaults (no amber/grey tint, no yellow side borders)
+    // Single crisp glass border lives strictly on the overlay (no duplicate border on bodyStyle)
     expect(bodyStyle.backgroundColor).toBe(GLASS.background);
     expect(bodyStyle.backgroundColor).toBe('transparent');
-    expect(bodyStyle.borderColor).toBe(GLASS.borderColor);
-    expect(bodyStyle.borderTopColor).toBe(GLASS.borderTop);
-    expect(bodyStyle.borderBottomColor).toBe(GLASS.borderBottom);
+    expect(bodyStyle.borderColor).toBeUndefined();
+    expect(bodyStyle.borderTopColor).toBeUndefined();
+    expect(bodyStyle.borderBottomColor).toBeUndefined();
 
     expect(borderOverlayStyle.borderColor).toBe(GLASS.borderColor);
     expect(borderOverlayStyle.borderTopColor).toBe(GLASS.borderTop);
@@ -196,10 +196,9 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
     );
     const proGlass = extractGlassBodyAndBorder(proRender.toJSON());
     expect(bodyStyle.backgroundColor).toBe(proGlass.bodyStyle.backgroundColor);
-    expect(bodyStyle.borderColor).toBe(proGlass.bodyStyle.borderColor);
-    expect(bodyStyle.borderTopColor).toBe(proGlass.bodyStyle.borderTopColor);
-    expect(bodyStyle.borderBottomColor).toBe(proGlass.bodyStyle.borderBottomColor);
     expect(borderOverlayStyle.borderColor).toBe(proGlass.borderOverlayStyle.borderColor);
+    expect(borderOverlayStyle.borderTopColor).toBe(proGlass.borderOverlayStyle.borderTopColor);
+    expect(borderOverlayStyle.borderBottomColor).toBe(proGlass.borderOverlayStyle.borderBottomColor);
   });
 
   test.each([
@@ -248,7 +247,7 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
     const attentionCard = screen.getByTestId('settings-attention-card');
     const { bodyStyle, borderOverlayStyle } = extractGlassBodyAndBorder(attentionCard);
     expect(bodyStyle.backgroundColor).toBe('transparent');
-    expect(bodyStyle.borderColor).toBe(GLASS.borderColor);
+    expect(bodyStyle.borderColor).toBeUndefined();
     expect(borderOverlayStyle.borderColor).toBe(GLASS.borderColor);
   });
 
@@ -279,7 +278,7 @@ describe('SettingsScreen attentionRow LiquidGlassView runtime rendering', () => 
     const attentionCard = screen.getByTestId('settings-attention-card');
     const { bodyStyle, borderOverlayStyle } = extractGlassBodyAndBorder(attentionCard);
     expect(bodyStyle.backgroundColor).toBe('#1C1C1E');
-    expect(bodyStyle.borderColor).toBe('rgba(255, 255, 255, 0.20)');
+    expect(bodyStyle.borderColor).toBeUndefined();
     expect(borderOverlayStyle.borderColor).toBe('rgba(255, 255, 255, 0.20)');
     expect(JSON.stringify(screen.toJSON())).not.toContain('BlurView');
   });

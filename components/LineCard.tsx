@@ -215,25 +215,14 @@ export const LineCard = memo(function LineCard({
             borderRadius: cardRadius,
             backgroundColor: reduceTransparency ? '#1C1C1E' : GLASS.background,
             overflow: 'hidden',
-            borderWidth: mode === 'select' && selected ? (isNorthern ? 1.75 : 1.5) : GLASS.borderWidth,
-            borderColor: mode === 'select' && selected
-              ? (isNorthern ? NORTHERN_SHADES.highlightBorder : withAlpha(line.color, 'E6'))
-              : GLASS.borderColor,
-            borderTopColor: mode === 'select' && selected
-              ? (isNorthern ? NORTHERN_SHADES.highlightBorder : withAlpha(line.color, 'E6'))
-              : GLASS.borderTop,
-            borderBottomColor: mode === 'select' && selected
-              ? (isNorthern ? NORTHERN_SHADES.highlightBorder : withAlpha(line.color, 'E6'))
-              : GLASS.borderBottom,
           },
           pressAnim.animatedStyle,
-          mode === 'display' ? pressAnim.liftBorderStyle : null,
         ]}
       >
         {!reduceTransparency && (
           <BlurView
-            intensity={GLASS.blurIntensity}
-            tint={GLASS.blurTint}
+            intensity={80}
+            tint="systemMaterialDark"
             pointerEvents="none"
             style={StyleSheet.absoluteFillObject}
           />
@@ -242,7 +231,7 @@ export const LineCard = memo(function LineCard({
         {/* Specular top highlight falloff across upper curved surface */}
         {!reduceTransparency && (
           <LinearGradient
-            colors={[GLASS.specularStart, GLASS.specularEnd]}
+            colors={['rgba(255, 255, 255, 0.08)', GLASS.specularEnd]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={{
@@ -261,7 +250,7 @@ export const LineCard = memo(function LineCard({
         {/* Specular bottom catch-light sheen across lower curved surface */}
         {!reduceTransparency && (
           <LinearGradient
-            colors={[GLASS.specularEnd, GLASS.specularStart]}
+            colors={[GLASS.specularEnd, 'rgba(255, 255, 255, 0.08)']}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={{

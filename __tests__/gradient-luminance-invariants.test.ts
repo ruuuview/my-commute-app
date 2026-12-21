@@ -41,4 +41,10 @@ describe('Dashboard Gradient Invariant Contracts', () => {
       expect(ATMOSPHERIC_BLOOMS[sev].colors[2]).toBe('transparent');
     });
   });
+
+  test('minor amber gradient is lifted out of muddy brown to true amber #965700', () => {
+    expect(STATUS_GRADIENTS.minor.colors[0]).toBe('#965700');
+    expect(STATUS_GRADIENTS.minor.colors[1]).toBe('#5C3400');
+    expect(STATUS_GRADIENTS.minor.locations).toEqual([0, 0.28, 0.65, 1.0]);
+  });
 });

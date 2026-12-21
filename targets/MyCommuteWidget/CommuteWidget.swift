@@ -57,7 +57,7 @@ enum SeverityLevel {
         }
     }
 
-    /// Single source of truth for the status glyph and the boundary prism rim.
+    /// Single source of truth for the status glyph and status dots.
     var statusAccentColor: Color {
         switch self {
         case .good:
@@ -69,28 +69,17 @@ enum SeverityLevel {
         }
     }
 
-    var edgeBleedOpacity: Double {
+    /// Borderless status gradient for the Default Home Screen surface.
+    var gradientColors: [Color] {
         switch self {
-        case .good: return 0.12
-        case .minor: return 0.18
-        case .severe: return 0.24
-        case .suspended: return 0.26
-        }
-    }
-
-    var rimPeakOpacity: Double {
-        switch self {
-        case .good: return 0.72
-        case .minor: return 0.88
-        case .severe: return 0.95
-        case .suspended: return 1.00
-        }
-    }
-
-    var rimLineWidth: CGFloat {
-        switch self {
-        case .good: return 1.50
-        case .minor, .severe, .suspended: return 2.00
+        case .good:
+            return [Color(red: 13.0/255.0, green: 92.0/255.0, blue: 46.0/255.0), Color.black]
+        case .minor:
+            return [Color(red: 158.0/255.0, green: 92.0/255.0, blue: 0.0/255.0), Color.black]
+        case .severe:
+            return [Color(red: 122.0/255.0, green: 14.0/255.0, blue: 14.0/255.0), Color.black]
+        case .suspended:
+            return [Color(red: 92.0/255.0, green: 10.0/255.0, blue: 10.0/255.0), Color.black]
         }
     }
 
@@ -474,6 +463,7 @@ struct WidgetRefreshButtonStyle: ButtonStyle {
 struct WidgetFooterView: View {
     let entry: CommuteEntry
     let theme: SeverityLevel
+    var horizontalPadding: CGFloat = 10
     @Environment(\.widgetFamily) var family
 
     private var isStale: Bool { entry.isStale }
@@ -521,8 +511,9 @@ struct WidgetFooterView: View {
                 .accessibilityLabel(isStale ? "Refresh commute status (warning active)" : "Refresh commute status")
             }
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .padding(.horizontal, horizontalPadding)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
     }
 }
 
@@ -588,7 +579,7 @@ struct DashboardView: View {
                 .frame(height: 1)
                 .padding(.horizontal, 10)
 
-            WidgetFooterView(entry: entry, theme: theme)
+            WidgetFooterView(entry: entry, theme: theme, horizontalPadding: 10)
                 .layoutPriority(1)
         }
         .padding(.horizontal, 4)
@@ -697,7 +688,7 @@ struct SmallPriorityView: View {
 
             Spacer(minLength: 4)
 
-            WidgetFooterView(entry: entry, theme: theme)
+            WidgetFooterView(entry: entry, theme: theme, horizontalPadding: 14)
                 .layoutPriority(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -810,9 +801,16 @@ struct StatusIcon: View {
                     .stroke(Color.primary.opacity(0.28), lineWidth: 0.5)
                     .frame(width: size, height: size)
 
-                Image(systemName: iconName)
-                    .font(.system(size: size * 0.45, weight: .black))
-                    .widgetAccentable()
+                if #available(iOS 18.0, *) {
+                    Image(systemName: iconName)
+                        .font(.system(size: size * 0.45, weight: .black))
+                        .foregroundColor(level.statusAccentColor)
+                        .widgetAccentedRenderingMode(.fullColor)
+                } else {
+                    Image(systemName: iconName)
+                        .font(.system(size: size * 0.45, weight: .black))
+                        .widgetAccentable()
+                }
             }
         }
     }
@@ -1229,7 +1227,7 @@ struct ContainerBackgroundModifier: ViewModifier {
         if #available(iOS 18.0, *) {
             RenderingModeSurface(level: level)
         } else {
-            FullColorPrismBackground(level: level)
+            FullColorGradientBackground(level: level)
         }
     }
 
@@ -1241,68 +1239,22 @@ struct ContainerBackgroundModifier: ViewModifier {
 
         var body: some View {
             if renderingMode == .fullColor {
-                FullColorPrismBackground(level: level)
+                FullColorGradientBackground(level: level)
             } else {
                 ClearModePrismBackground()
             }
         }
     }
 
-    private struct FullColorPrismBackground: View {
+    private struct FullColorGradientBackground: View {
         let level: SeverityLevel
 
-        @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-
         var body: some View {
-            ZStack {
-                if reduceTransparency {
-                    Color(red: 28.0/255.0, green: 28.0/255.0, blue: 30.0/255.0) // #1C1C1E
-
-                    LinearGradient(
-                        colors: [
-                            level.statusAccentColor.opacity(0.12),
-                            level.statusAccentColor.opacity(0.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: UnitPoint(x: 0.60, y: 0.60)
-                    )
-
-                    ContainerRelativeShape()
-                        .strokeBorder(
-                            level.statusAccentColor.opacity(level.rimPeakOpacity),
-                            lineWidth: level.rimLineWidth
-                        )
-                } else {
-                    Rectangle().fill(.ultraThinMaterial)
-
-                    Color.black.opacity(0.48)
-
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.18),
-                            Color.white.opacity(0.05),
-                            Color.clear
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: UnitPoint(x: 0.55, y: 0.55)
-                    )
-
-                    LinearGradient(
-                        colors: [
-                            level.statusAccentColor.opacity(level.edgeBleedOpacity),
-                            level.statusAccentColor.opacity(0.0)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: UnitPoint(x: 0.60, y: 0.60)
-                    )
-
-                    ContainerRelativeShape()
-                        .strokeBorder(
-                            level.statusAccentColor.opacity(level.rimPeakOpacity),
-                            lineWidth: level.rimLineWidth
-                        )
-                }
-            }
+            LinearGradient(
+                colors: level.gradientColors,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
             .environment(\.colorScheme, .dark)
         }
     }

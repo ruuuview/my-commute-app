@@ -48,6 +48,24 @@ import { APP_CONFIG } from '../config/app.config';
 import { ensureDeviceIdentity } from './deviceIdentity';
 import { formatDisruptionNotificationBody } from './notifications/disruptionCopy';
 import { getCachedJourneyDurations } from './liveJourneyService';
+import { fetchWithTimeout } from '../utils/network';
+
+const TOKEN_SYNC_TIMEOUT_MS = 10000;
+
+function getIosMajorVersion(): number | undefined {
+  if (Platform.OS !== 'ios') return undefined;
+  const parsed = parseInt(String(Platform.Version), 10);
+  if (!Number.isInteger(parsed) || parsed < 15 || parsed > 99) return undefined;
+  return parsed;
+}
+
+function toShortStatusText(raw: string, maxLen = 60): string {
+  const clean = raw.trim();
+  if (clean.length <= maxLen) return clean;
+  const bounded = clean.substring(0, maxLen - 1);
+  const lastSpace = bounded.lastIndexOf(' ');
+  return `${(lastSpace > 20 ? bounded.substring(0, lastSpace) : bounded).trimEnd()}…`;
+}
 
 // Lazy require to eliminate circular dependency cycle with userPreferencesStore (AGENTS.md / startup performance)
 function getUserPreferencesStore(): typeof import('../store/userPreferencesStore').useUserPreferencesStore {
@@ -230,9 +248,71 @@ export class LiveActivityService {
   private static appStateSubscription: { remove: () => void } | null = null;
   private static startupTokenRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private static flushTokenPromise: Promise<boolean> | null = null;
-  private static latestActivityByJourney: Record<string, { activityId: string; seq: number }> = {};
+  private static latestActivityByJourney: Record<string, { activityId: string; seq: number; recordedAt?: number }> = {};
   private static supersededActivityIdsByJourney: Record<string, Set<string>> = {};
   private static activitySyncSeq = 0;
+  private static lastSyncedLiveActivityTuples: Set<string> = new Set();
+  private static liveActivityTokenByKey: Record<string, { journeyId: string; activityId?: string; token: string }> = {};
+
+  private static liveActivityTupleKey(journeyId?: string, activityId?: string, token?: string): string {
+    return `${journeyId ?? ''}:${activityId ?? ''}:${token ?? ''}`;
+  }
+
+  private static cacheLiveActivityToken(journeyId?: string, activityId?: string, token?: string): void {
+    if (!journeyId || !token) return;
+    const key = `${journeyId}:${activityId ?? ''}`;
+    this.liveActivityTokenByKey[key] = { journeyId, activityId, token };
+  }
+
+  private static dismissBackupPopupForJourney(journeyId?: string): void {
+    if (!journeyId || !journeyId.toLowerCase().startsWith('disruption-')) return;
+    const lineId = journeyId.slice('disruption-'.length).trim().toLowerCase();
+    if (!lineId) return;
+    try {
+      // Lazy require: keeps expo-notifications out of static import graph for pure tests
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const { dismissDisruptionNotification } = require('./notifications/dispatch') as {
+        dismissDisruptionNotification?: (opts: { lineId: string }) => Promise<unknown>;
+      };
+      if (typeof dismissDisruptionNotification === 'function') {
+        void Promise.resolve(dismissDisruptionNotification({ lineId })).catch(() => {});
+      }
+    } catch {
+      // best effort cleanup
+    }
+  }
+
+  private static async reportLiveActivityEnded(
+    journeyId?: string,
+    activityId?: string,
+    token?: string
+  ): Promise<boolean> {
+    if (!journeyId || !token) return false;
+    try {
+      const { userId, apiKey } = await ensureDeviceIdentity();
+      if (!userId || !apiKey) return false;
+      const res = await fetchWithTimeout(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
+        method: 'POST',
+        timeoutMs: TOKEN_SYNC_TIMEOUT_MS,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-user-id': userId,
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          tokenType: 'liveActivity',
+          token,
+          ended: true,
+          journeyId,
+          activityId,
+          userId,
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
 
   private static redactToken(token: string): string {
     if (!token || token.length <= 12) return '***';
@@ -304,6 +384,15 @@ export class LiveActivityService {
     const { activityId, journeyId, lineId } = event;
     if (!activityId) return;
     if (journeyId) {
+      const tokenKey = `${journeyId}:${activityId}`;
+      const cached = this.liveActivityTokenByKey[tokenKey];
+      if (cached?.token) {
+        void this.reportLiveActivityEnded(journeyId, activityId, cached.token);
+        this.lastSyncedLiveActivityTuples.delete(
+          this.liveActivityTupleKey(journeyId, activityId, cached.token)
+        );
+        delete this.liveActivityTokenByKey[tokenKey];
+      }
       if (!this.supersededActivityIdsByJourney[journeyId]) {
         this.supersededActivityIdsByJourney[journeyId] = new Set();
       }
@@ -316,21 +405,43 @@ export class LiveActivityService {
     this.purgeSupersededTokenQueue(journeyId, activityId);
   }
 
-  private static recordActiveActivityId(journeyId?: string, activityId?: string): boolean {
+  private static recordActiveActivityId(
+    journeyId?: string,
+    activityId?: string,
+    sourceTimestamp?: number
+  ): boolean {
     if (!journeyId || !activityId) return true;
     if (this.isSupersededActivity(journeyId, activityId)) {
       return false;
     }
     const current = this.latestActivityByJourney[journeyId];
     if (current && current.activityId !== activityId) {
+      if (
+        sourceTimestamp !== undefined &&
+        current.recordedAt !== undefined &&
+        sourceTimestamp < current.recordedAt
+      ) {
+        if (!this.supersededActivityIdsByJourney[journeyId]) {
+          this.supersededActivityIdsByJourney[journeyId] = new Set();
+        }
+        this.supersededActivityIdsByJourney[journeyId].add(activityId);
+        return false;
+      }
       if (!this.supersededActivityIdsByJourney[journeyId]) {
         this.supersededActivityIdsByJourney[journeyId] = new Set();
       }
       this.supersededActivityIdsByJourney[journeyId].add(current.activityId);
     }
+    const nextRecordedAt =
+      current && current.activityId === activityId && current.recordedAt !== undefined
+        ? sourceTimestamp !== undefined
+          ? Math.max(current.recordedAt, sourceTimestamp)
+          : current.recordedAt
+        : sourceTimestamp;
     this.latestActivityByJourney[journeyId] = {
       activityId,
       seq: ++this.activitySyncSeq,
+      recordedAt: nextRecordedAt,
     };
     return true;
   }
@@ -379,13 +490,16 @@ export class LiveActivityService {
 
       for (const k of keys) {
         const item = queue[k];
-        if (this.isSupersededActivity(item.journeyId, item.activityId)) {
+        if (!this.recordActiveActivityId(item.journeyId, item.activityId, item.enqueuedAt)) {
           succeededKeys.push(k);
           continue;
         }
         try {
-          const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
+          const iosMajorVersion =
+            item.tokenType === 'pushToStart' ? getIosMajorVersion() : undefined;
+          const res = await fetchWithTimeout(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
             method: 'POST',
+            timeoutMs: TOKEN_SYNC_TIMEOUT_MS,
             headers: {
               'Content-Type': 'application/json',
               ...(userId && { 'x-user-id': userId }),
@@ -397,10 +511,18 @@ export class LiveActivityService {
               journeyId: item.journeyId,
               activityId: item.activityId,
               userId,
+              ...(iosMajorVersion !== undefined ? { iosMajorVersion } : {}),
             }),
           });
           if (res.ok) {
             succeededKeys.push(k);
+            if (item.tokenType === 'liveActivity' && item.journeyId) {
+              this.cacheLiveActivityToken(item.journeyId, item.activityId, item.token);
+              this.lastSyncedLiveActivityTuples.add(
+                this.liveActivityTupleKey(item.journeyId, item.activityId, item.token)
+              );
+              this.dismissBackupPopupForJourney(item.journeyId);
+            }
           } else {
             allSucceeded = false;
           }
@@ -441,16 +563,45 @@ export class LiveActivityService {
     }
   }
 
+  private static queryPushToStartToken(delaysRemaining: number[]): void {
+    void getPushToStartToken()
+      .then((cachedToken) => {
+        if (cachedToken) {
+          console.log('[LiveActivityService] Recovered startup Push-to-Start token from native cache.');
+          backgroundStorage.set('push_to_start_token', cachedToken);
+          void this.syncTokenToBackend('pushToStart', cachedToken);
+          return;
+        }
+        if (delaysRemaining.length > 0) {
+          const [nextDelay, ...rest] = delaysRemaining;
+          if (this.startupTokenRetryTimer) clearTimeout(this.startupTokenRetryTimer);
+          this.startupTokenRetryTimer = setTimeout(() => this.queryPushToStartToken(rest), nextDelay);
+        }
+      })
+      .catch((e) => {
+        console.warn('[LiveActivityService] Startup Push-to-Start token query failed:', e);
+        if (delaysRemaining.length > 0) {
+          const [nextDelay, ...rest] = delaysRemaining;
+          if (this.startupTokenRetryTimer) clearTimeout(this.startupTokenRetryTimer);
+          this.startupTokenRetryTimer = setTimeout(() => this.queryPushToStartToken(rest), nextDelay);
+        }
+      });
+  }
+
   private static async recoverActiveLiveActivityTokens(source: 'startup' | 'foreground' = 'startup'): Promise<void> {
     if (typeof getActiveLiveActivityTokens !== 'function') return;
+    const queryStartedAt = Date.now();
     try {
       const entries = await getActiveLiveActivityTokens();
       if (!Array.isArray(entries)) return;
       for (const entry of entries) {
         if (!entry?.token) continue;
         if (this.isSupersededActivity(entry.journeyId, entry.activityId)) continue;
+        const tupleKey = this.liveActivityTupleKey(entry.journeyId, entry.activityId, entry.token);
+        if (this.lastSyncedLiveActivityTuples.has(tupleKey)) continue;
         backgroundStorage.set('live_activity_token', entry.token);
-        void this.syncTokenToBackend('liveActivity', entry.token, entry.journeyId, entry.activityId);
+        this.cacheLiveActivityToken(entry.journeyId, entry.activityId, entry.token);
+        void this.syncTokenToBackend('liveActivity', entry.token, entry.journeyId, entry.activityId, queryStartedAt);
       }
     } catch (e) {
       console.warn(
@@ -481,6 +632,13 @@ export class LiveActivityService {
       if (state !== 'active') return;
       void this.flushPendingTokenSync();
       void this.recoverActiveLiveActivityTokens('foreground');
+      if (!backgroundStorage.getString('push_to_start_token')) {
+        this.queryPushToStartToken([]);
+      }
+      const nativeModule = getLiveActivityModule();
+      if (typeof nativeModule?.reconcileShushDisruptionActivities === 'function') {
+        void Promise.resolve(nativeModule.reconcileShushDisruptionActivities()).catch(() => {});
+      }
     });
     this.appStateSubscription = sub;
     globalThis.__myCommuteLiveActivityAppStateSub = sub;
@@ -513,6 +671,7 @@ export class LiveActivityService {
           this.redactToken(event.token)
         );
         backgroundStorage.set('live_activity_token', event.token);
+        this.cacheLiveActivityToken(event.journeyId, event.activityId, event.token);
         track('shush_token_rotated', { type: 'liveActivity', journeyId: event.journeyId });
         void this.syncTokenToBackend('liveActivity', event.token, event.journeyId, event.activityId);
       });
@@ -537,32 +696,7 @@ export class LiveActivityService {
     // token emission would be missed by the event listener above. Query the bridge-cached
     // token once at init and retry with backoff (1s, 2s, 5s) until a token is returned.
     const retryDelays = [1000, 2000, 5000];
-    const queryStartupToken = (delaysRemaining: number[]) => {
-      void getPushToStartToken()
-        .then((cachedToken) => {
-          if (cachedToken) {
-            console.log('[LiveActivityService] Recovered startup Push-to-Start token from native cache.');
-            backgroundStorage.set('push_to_start_token', cachedToken);
-            void this.syncTokenToBackend('pushToStart', cachedToken);
-            return;
-          }
-          if (delaysRemaining.length > 0) {
-            const [nextDelay, ...rest] = delaysRemaining;
-            if (this.startupTokenRetryTimer) clearTimeout(this.startupTokenRetryTimer);
-            this.startupTokenRetryTimer = setTimeout(() => queryStartupToken(rest), nextDelay);
-          }
-        })
-        .catch((e) => {
-          console.warn('[LiveActivityService] Startup Push-to-Start token query failed:', e);
-          if (delaysRemaining.length > 0) {
-            const [nextDelay, ...rest] = delaysRemaining;
-            if (this.startupTokenRetryTimer) clearTimeout(this.startupTokenRetryTimer);
-            this.startupTokenRetryTimer = setTimeout(() => queryStartupToken(rest), nextDelay);
-          }
-        });
-    };
-
-    queryStartupToken(retryDelays);
+    this.queryPushToStartToken(retryDelays);
 
     void this.recoverActiveLiveActivityTokens('startup');
   }
@@ -571,11 +705,12 @@ export class LiveActivityService {
     tokenType: 'device' | 'liveActivity' | 'pushToStart',
     token: string,
     journeyId?: string,
-    activityId?: string
+    activityId?: string,
+    sourceTimestamp?: number
   ): Promise<boolean> {
     const queueKey = journeyId ? `${tokenType}:${journeyId}` : tokenType;
-    const callTime = Date.now();
-    if (!this.recordActiveActivityId(journeyId, activityId)) {
+    const callTime = sourceTimestamp ?? Date.now();
+    if (!this.recordActiveActivityId(journeyId, activityId, callTime)) {
       return false;
     }
     try {
@@ -586,18 +721,36 @@ export class LiveActivityService {
       if (this.isSupersededActivity(journeyId, activityId)) {
         return false;
       }
-      const res = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
+      const iosMajorVersion =
+        tokenType === 'pushToStart' ? getIosMajorVersion() : undefined;
+      const res = await fetchWithTimeout(`${APP_CONFIG.BACKEND_API_URL}/api/devices/tokens`, {
         method: 'POST',
+        timeoutMs: TOKEN_SYNC_TIMEOUT_MS,
         headers: {
           'Content-Type': 'application/json',
           ...(userId && { 'x-user-id': userId }),
           ...(apiKey && { 'x-api-key': apiKey }),
         },
-        body: JSON.stringify({ tokenType, token, journeyId, activityId, userId }),
+        body: JSON.stringify({
+          tokenType,
+          token,
+          journeyId,
+          activityId,
+          userId,
+          ...(iosMajorVersion !== undefined ? { iosMajorVersion } : {}),
+        }),
       });
 
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
+      }
+
+      if (tokenType === 'liveActivity' && journeyId) {
+        this.cacheLiveActivityToken(journeyId, activityId, token);
+        this.lastSyncedLiveActivityTuples.add(
+          this.liveActivityTupleKey(journeyId, activityId, token)
+        );
+        this.dismissBackupPopupForJourney(journeyId);
       }
 
       // Successful sync removes any pending token for this key if it hasn't been replaced
@@ -737,13 +890,9 @@ export class LiveActivityService {
       }
     }
 
-    // Format disruption copy via single shared formatter (zero arbitrary 60-char cuts)
-    const statusText = isDisrupted
-      ? formatDisruptionNotificationBody({
-          statusDescription,
-          cause: disruption?.reason,
-        })
-      : 'Good Service';
+    // Concise status headline (<= 60 chars) aligned with Swift resolvedDisruptionHeadline;
+    // full disruption body copy lives in `reason`.
+    const statusText = isDisrupted ? toShortStatusText(statusDescription, 60) : 'Good Service';
 
     const nextTrainMinutes = Math.max(0, Math.round(arrivals[0].timeToStationSeconds / 60));
 
@@ -1504,6 +1653,23 @@ export class LiveActivityService {
     } catch (e) {
       console.error('[LiveActivityService] Failed to end activity:', e);
     } finally {
+      if (cardKind === 'shush' && (!targetId || !targetId.startsWith('preview_'))) {
+        const entries = Object.entries(this.liveActivityTokenByKey);
+        for (const [key, entry] of entries) {
+          const matchesTarget =
+            !targetId ||
+            entry.journeyId === targetId ||
+            entry.activityId === targetId ||
+            entry.journeyId === `disruption-${targetId.toLowerCase().trim()}`;
+          if (matchesTarget && entry.journeyId.startsWith('disruption-')) {
+            void this.reportLiveActivityEnded(entry.journeyId, entry.activityId, entry.token);
+            this.lastSyncedLiveActivityTuples.delete(
+              this.liveActivityTupleKey(entry.journeyId, entry.activityId, entry.token)
+            );
+            delete this.liveActivityTokenByKey[key];
+          }
+        }
+      }
       if (cardKind === 'journey') {
         if (targetId) {
           removeMMKVKey(backgroundStorage, `commute_journey_id:${targetId}`);
@@ -1629,6 +1795,8 @@ export class LiveActivityService {
     this.flushTokenPromise = null;
     this.latestActivityByJourney = {};
     this.supersededActivityIdsByJourney = {};
+    this.lastSyncedLiveActivityTuples.clear();
+    this.liveActivityTokenByKey = {};
     this.activitySyncSeq = 0;
     for (const sub of this.tokenSubscriptions) {
       sub.remove();

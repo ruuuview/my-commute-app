@@ -259,8 +259,8 @@ export interface UserPreferencesState {
   dismissedClaims: string[];
   // Alert hours (allowed window semantics) + severe bypass policy
   alertHoursMode: 'custom' | '24h';
-  alertWindowStart: string; // HH:MM format (default: '06:00')
-  alertWindowEnd: string;   // HH:MM format (default: '22:00')
+  alertWindowStart: string; // HH:MM format (default: '00:00')
+  alertWindowEnd: string;   // HH:MM format (default: '23:59')
   severeBypassAlertHours: boolean; // default: true
   lastHandledColdBootNotificationId: string | null;
   setLastHandledColdBootNotificationId: (id: string) => void;
@@ -384,9 +384,9 @@ const initialState: Omit<UserPreferencesState, 'setHasHydrated' | 'setCalendarGr
   tflAccountStatus: 'NOT_SET',
   submittedClaims: {},
   dismissedClaims: [],
-  alertHoursMode: 'custom',
-  alertWindowStart: '06:00',
-  alertWindowEnd: '22:00',
+  alertHoursMode: '24h',
+  alertWindowStart: '00:00',
+  alertWindowEnd: '23:59',
   severeBypassAlertHours: true,
   lastHandledColdBootNotificationId: null,
   simulatedClaimActive: false,

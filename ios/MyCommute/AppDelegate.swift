@@ -1,6 +1,9 @@
 import Expo
 import React
 import ReactAppDependencyProvider
+#if canImport(my_commute_live_activity)
+import my_commute_live_activity
+#endif
 
 @UIApplicationMain
 public class AppDelegate: ExpoAppDelegate {
@@ -13,6 +16,12 @@ public class AppDelegate: ExpoAppDelegate {
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+#if canImport(my_commute_live_activity)
+    if #available(iOS 17.2, *) {
+      MyCommuteLiveActivityModule.startEarlyActivityTokenObserverIfNeeded()
+    }
+#endif
+
     let delegate = ReactNativeDelegate()
     let factory = ExpoReactNativeFactory(delegate: delegate)
     delegate.dependencyProvider = RCTAppDependencyProvider()

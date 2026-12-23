@@ -36,6 +36,7 @@ export interface PresentServiceImprovingOptions {
   lineName: string;
   statusDescription: string;
   reason?: string;
+  severity?: number;
 }
 
 /**
@@ -123,7 +124,12 @@ export async function presentDisruptionNotification(
       categoryIdentifier: NOTIFICATION_CATEGORIES.REROUTE_ONLY,
       data: data as unknown as Record<string, any>,
       sound: shouldPlaySound,
-      interruptionLevel: 'active',
+      interruptionLevel:
+        deliveryMode === 'shush'
+          ? 'passive'
+          : rank >= 2
+            ? 'timeSensitive'
+            : 'active',
     },
     trigger: null,
   });
@@ -159,7 +165,7 @@ export async function dismissDisruptionNotification(
 export async function presentServiceImprovingNotification(
   opts: PresentServiceImprovingOptions
 ): Promise<string> {
-  const { lineId, lineName, statusDescription, reason } = opts;
+  const { lineId, lineName, statusDescription, reason, severity } = opts;
 
   // 3-mode contract: OFF = zero notices, including improving transitions.
   const deliveryMode = useUserPreferencesStore.getState().shushPreferences?.alertDeliveryMode || 'shush';
@@ -196,6 +202,12 @@ export async function presentServiceImprovingNotification(
   // Mode already read at the entry gate (off early-return).
   // Silenced-today lines never play sound, even in loud delivery mode.
   const shouldPlaySound = deliveryMode === 'loud' && !isSilencedToday;
+  const interruptionLevel =
+    deliveryMode === 'shush'
+      ? 'passive'
+      : severity !== undefined && getSeverityRank(severity, statusDescription) >= 2
+        ? 'timeSensitive'
+        : 'active';
 
   return Notifications.scheduleNotificationAsync({
     identifier: disruptionThreadId(lineId),
@@ -205,7 +217,7 @@ export async function presentServiceImprovingNotification(
       categoryIdentifier: NOTIFICATION_CATEGORIES.COMMUTE_STATUS,
       data: data as unknown as Record<string, any>,
       sound: shouldPlaySound,
-      interruptionLevel: 'active',
+      interruptionLevel,
     },
     trigger: null,
   });

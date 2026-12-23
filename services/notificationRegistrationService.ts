@@ -38,17 +38,33 @@ function assertDeliveryMode(mode: AlertDeliveryMode): void {
   }
 }
 
+function getIosMajorVersion(): number | undefined {
+  if (Platform.OS !== 'ios') return undefined;
+  const parsed = parseInt(String(Platform.Version), 10);
+  if (!Number.isInteger(parsed) || parsed < 15 || parsed > 99) return undefined;
+  return parsed;
+}
+
+function redactForLog(value: string | undefined): string {
+  if (!value) return 'none';
+  if (value.length <= 8) return '***';
+  return `${value.slice(0, 4)}…${value.slice(-4)}`;
+}
+
 async function postDeliveryModeProfile(mode: AlertDeliveryMode): Promise<boolean> {
   const { userId, apiKey } = await ensureDeviceIdentity().catch(() => ({
     userId: undefined as string | undefined,
     apiKey: undefined as string | undefined,
   }));
+  if (!userId || !apiKey) {
+    throw new Error('Missing device identity for delivery mode profile sync');
+  }
   const response = await fetchWithTimeout(`${APP_CONFIG.BACKEND_URL}/api/profile`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      ...(userId && { 'x-user-id': userId }),
-      ...(apiKey && { 'x-api-key': apiKey }),
+      'x-user-id': userId,
+      'x-api-key': apiKey,
     },
     timeoutMs: DELIVERY_MODE_SYNC_TIMEOUT_MS,
     body: JSON.stringify({ alertDeliveryMode: mode }),
@@ -68,17 +84,13 @@ export async function syncAlertDeliveryMode(
   try {
     const ok = await postDeliveryModeProfile(mode);
     if (ok) {
-      // Success also drains any stale queued mode — server is reachable again.
+      // Newer mode already succeeded — discard any stale queued mode.
       try {
         if (deliveryModeQueue.contains(DELIVERY_MODE_QUEUE_KEY)) {
-          const pending = deliveryModeQueue.getString(DELIVERY_MODE_QUEUE_KEY);
           deliveryModeQueue.remove(DELIVERY_MODE_QUEUE_KEY);
-          if (pending && pending !== mode) {
-            await postDeliveryModeProfile(pending as AlertDeliveryMode);
-          }
         }
       } catch {
-        // Queue drain is best-effort; primary sync already succeeded.
+        // Queue cleanup is best-effort; primary sync already succeeded.
       }
       return { synced: true, queued: false };
     }
@@ -322,10 +334,12 @@ export async function registerDevicePushToken(
     'shush';
   try {
     const { userId, apiKey } = await ensureDeviceIdentity().catch(() => ({ userId: undefined, apiKey: undefined }));
-    console.log(
-      `📱 [PushService] Sending registration request to backend for user ${userId || 'anonymous'} token ${token.substring(0, 12)}... with lines:`,
-      normalizedLines
-    );
+    const iosMajorVersion = getIosMajorVersion();
+    if (__DEV__) {
+      console.log(
+        `📱 [PushService] Sending registration request (hasUser=${Boolean(userId)}, token=${redactForLog(token)}, lines=${normalizedLines.length})`
+      );
+    }
 
     const response = await fetchWithTimeout(`${APP_CONFIG.BACKEND_URL}/api/devices/register`, {
       method: 'POST',
@@ -340,6 +354,7 @@ export async function registerDevicePushToken(
         lines: normalizedLines,
         userId,
         alertDeliveryMode: mode,
+        ...(iosMajorVersion !== undefined ? { iosMajorVersion } : {}),
       }),
     });
 
@@ -401,13 +416,17 @@ export async function syncPushTokenWithBackend(selectedLines: string[]) {
       try {
         const devicePushToken = await Notifications.getDevicePushTokenAsync();
         token = devicePushToken.data;
-        console.log('📱 [PushService] APNS: Fetched iOS device push token:', token ? `${token.substring(0, 12)}...` : null);
+        if (__DEV__) {
+          console.log('📱 [PushService] APNS: Fetched iOS device push token:', redactForLog(token ?? undefined));
+        }
       } catch (err) {
         console.warn('⚠️ [PushService] APNS: Failed to fetch iOS device token (expected in Expo Go), attempting Expo push token fallback:', err);
         try {
           const expoPushToken = await Notifications.getExpoPushTokenAsync();
           token = expoPushToken.data;
-          console.log('📱 [PushService] Expo: Fetched Expo push token:', token ? `${token.substring(0, 15)}...` : null);
+          if (__DEV__) {
+            console.log('📱 [PushService] Expo: Fetched Expo push token:', redactForLog(token ?? undefined));
+          }
         } catch (expoErr) {
           console.warn('⚠️ [PushService] Failed to fetch Expo push token:', expoErr);
         }
@@ -415,7 +434,9 @@ export async function syncPushTokenWithBackend(selectedLines: string[]) {
     } else if (Platform.OS === 'android' && messaging) {
       try {
         token = await messaging().getToken();
-        console.log('📱 [PushService] FCM: Fetched Android device push token:', token ? `${token.substring(0, 12)}...` : null);
+        if (__DEV__) {
+          console.log('📱 [PushService] FCM: Fetched Android device push token:', redactForLog(token ?? undefined));
+        }
       } catch (err) {
         console.error('❌ [PushService] FCM token fetch failed:', err);
       }

@@ -225,10 +225,12 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
       }
       const reason = lineData.reason || '';
 
-      // Get last notified severity for this line
-      const cacheKey = `last_notified_severity_${lineId}`;
-      const lastSeverityRaw = backgroundStorage.getString(cacheKey);
+      // Get last notified severity and status for this line
+      const severityCacheKey = `last_notified_severity_${lineId}`;
+      const statusCacheKey = `last_notified_status_${lineId}`;
+      const lastSeverityRaw = backgroundStorage.getString(severityCacheKey);
       const lastSeverity = lastSeverityRaw ? parseInt(lastSeverityRaw, 10) : 10; // default to 10 (Good Service)
+      const lastStatus = backgroundStorage.getString(statusCacheKey) ?? '';
 
       // Add to shared widget data array (mapped to native TfL severity codes)
       selectedLinesData.push({
@@ -241,7 +243,12 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
       const currentRank = getSeverityRank(currentSeverity, statusDescription);
       const lastRank = getSeverityRank(lastSeverity);
 
-      if (currentRank !== lastRank) {
+      // Buzz only on status change: severity OR status description changed
+      // (not rank-only — e.g. Minor Delays → Reduced Service stays rank 1 but
+      //  the text changed, so the user deserves a fresh banner).
+      const statusChanged = currentSeverity !== lastSeverity || statusDescription !== lastStatus;
+
+      if (statusChanged) {
         triggeredAnyAlert = true;
 
         const { lineNotificationToggles } = getNotificationToggles();
@@ -257,8 +264,8 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
         if (is24HourMode) {
           isWithinAlertHours = true;
         } else {
-          const [startH, startM] = (state.alertWindowStart || '06:00').split(':').map(Number);
-          const [endH, endM] = (state.alertWindowEnd || '22:00').split(':').map(Number);
+          const [startH, startM] = (state.alertWindowStart || '00:00').split(':').map(Number);
+          const [endH, endM] = (state.alertWindowEnd || '23:59').split(':').map(Number);
           const startMinutes = (startH || 6) * 60 + (startM || 0);
           const endMinutes = (endH || 22) * 60 + (endM || 0);
 
@@ -268,7 +275,7 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
             : currentMinutes >= startMinutes || currentMinutes <= endMinutes;
         }
 
-        const isSevere = currentSeverity <= 6;
+        const isSevere = getSeverityRank(currentSeverity, statusDescription) >= 2;
         const bypassWindow = Boolean(state.severeBypassAlertHours && isSevere);
         const shouldDeliverAlert = isWithinAlertHours || bypassWindow;
 
@@ -318,13 +325,14 @@ TaskManager.defineTask(BACKGROUND_FETCH_TASK, async () => {
         } else if (!canScheduleNotifications) {
           console.log(`🔕 Notifications not granted for ${lineData.name} line (${lineId})`);
         } else if (!shouldDeliverAlert) {
-          console.log(`🔕 Alert suppressed outside commute hours (${is24HourMode ? '24/7' : `${state.alertWindowStart || '06:00'}-${state.alertWindowEnd || '22:00'}`}) for ${lineData.name}`);
+          console.log(`🔕 Alert suppressed outside commute hours (${is24HourMode ? '24/7' : `${state.alertWindowStart || '00:00'}-${state.alertWindowEnd || '23:59'}`}) for ${lineData.name}`);
         } else {
           console.log(`🔕 Disruption alerts disabled for ${lineData.name} line (${lineId})`);
         }
 
-        // Save current severity in MMKV cache
-        backgroundStorage.set(cacheKey, String(currentSeverity));
+        // Save current severity and status in MMKV cache
+        backgroundStorage.set(severityCacheKey, String(currentSeverity));
+        backgroundStorage.set(statusCacheKey, statusDescription);
       }
     }
 

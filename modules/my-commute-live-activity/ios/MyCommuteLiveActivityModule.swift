@@ -29,11 +29,193 @@ public class MyCommuteLiveActivityModule: Module {
   private var supersededActivityIds: Set<String> = []
   private var activitySeenSeq: [String: Int] = [:]
   private var nextActivitySeq: Int = 0
+  private var isObservingActivityUpdates: Bool = false
+  private var pendingActivityUpdateEvents: [[String: Any]] = []
+
+  // MARK: - Early Push-to-Start Activity Token Observer (Pre-RN Singleton)
+
+  private static let sharedAppGroupId = "group.com.mycommute.app"
+  private static let allowedTokenUploadHosts: Set<String> = ["api.ruuuview.com"]
+  private static let defaultTokenUploadURLString = "https://api.ruuuview.com/api/devices/tokens"
+  private static let earlyObserverLock = NSLock()
+  private static var earlyActivityUpdatesTask: Task<Void, Never>?
+  private static var earlyObservedTokenTasks: [String: Task<Void, Never>] = [:]
+  private static var earlyUploadedTokens: [String: String] = [:]
+
+  /// Retained singleton observer started from AppDelegate before React Native finishes booting.
+  /// Uploads `.token` Live Activity push tokens directly to `https://api.ruuuview.com/api/devices/tokens`
+  /// using cached App Group `deviceUserId` / `deviceApiKey` credentials.
+  /// Note: ActivityKit does not expose `Activity.pushType` on `Activity<Attributes>` (and `PushType`
+  /// is a struct, not an enum); iOS 18+ `.channel` activities started without `input-push-token`
+  /// emit no per-card token from `pushTokenUpdates`, so empty tokens are ignored without uploading.
+  @available(iOS 17.2, *)
+  public static func startEarlyActivityTokenObserverIfNeeded() {
+    earlyObserverLock.lock()
+    if earlyActivityUpdatesTask != nil {
+      earlyObserverLock.unlock()
+      return
+    }
+    let task = Task {
+      for activity in Activity<MyCommuteLiveActivityAttributes>.activities {
+        observeEarlyTokenUpdates(for: activity)
+      }
+      for await activity in Activity<MyCommuteLiveActivityAttributes>.activityUpdates {
+        if Task.isCancelled { return }
+        observeEarlyTokenUpdates(for: activity)
+      }
+    }
+    earlyActivityUpdatesTask = task
+    earlyObserverLock.unlock()
+  }
+
+  @available(iOS 17.2, *)
+  private static func observeEarlyTokenUpdates(for activity: Activity<MyCommuteLiveActivityAttributes>) {
+    let activityId = activity.id
+    let journeyId = activity.attributes.journeyId
+    if journeyId.hasPrefix("preview_") {
+      return
+    }
+    if activity.activityState == .ended || activity.activityState == .dismissed {
+      earlyObserverLock.lock()
+      let old = earlyObservedTokenTasks.removeValue(forKey: activityId)
+      earlyUploadedTokens.removeValue(forKey: activityId)
+      earlyObserverLock.unlock()
+      old?.cancel()
+      return
+    }
+
+    earlyObserverLock.lock()
+    if earlyObservedTokenTasks[activityId] != nil {
+      earlyObserverLock.unlock()
+      return
+    }
+    let initialTokenHex = activity.pushToken.map { data in
+      data.map { String(format: "%02x", $0) }.joined()
+    }
+    let task = Task {
+      if let initialTokenHex, !initialTokenHex.isEmpty {
+        uploadLiveActivityTokenEarly(activityId: activityId, journeyId: journeyId, token: initialTokenHex)
+      }
+      for await tokenData in activity.pushTokenUpdates {
+        if Task.isCancelled { return }
+        if activity.activityState == .ended || activity.activityState == .dismissed {
+          earlyObserverLock.lock()
+          earlyObservedTokenTasks.removeValue(forKey: activityId)
+          earlyUploadedTokens.removeValue(forKey: activityId)
+          earlyObserverLock.unlock()
+          return
+        }
+        let tokenStr = tokenData.map { String(format: "%02x", $0) }.joined()
+        guard !tokenStr.isEmpty else { continue }
+        uploadLiveActivityTokenEarly(activityId: activityId, journeyId: journeyId, token: tokenStr)
+      }
+    }
+    earlyObservedTokenTasks[activityId] = task
+    earlyObserverLock.unlock()
+  }
+
+  private static func validatedTokenUploadURL(from defaults: UserDefaults) -> URL? {
+    if let rawBase = defaults.string(forKey: "backendApiUrl")?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !rawBase.isEmpty {
+      guard let parsed = URLComponents(string: rawBase),
+            parsed.scheme?.lowercased() == "https",
+            let host = parsed.host?.lowercased(),
+            allowedTokenUploadHosts.contains(host),
+            parsed.user == nil,
+            parsed.password == nil,
+            parsed.port == nil || parsed.port == 443 else {
+        return nil
+      }
+      var clean = URLComponents()
+      clean.scheme = "https"
+      clean.host = host
+      clean.path = "/api/devices/tokens"
+      return clean.url
+    }
+    return URL(string: defaultTokenUploadURLString)
+  }
+
+  private static func isValidHexApnsToken(_ token: String) -> Bool {
+    guard token.count >= 64 && token.count <= 256 else { return false }
+    return token.unicodeScalars.allSatisfy { scalar in
+      (scalar.value >= 48 && scalar.value <= 57) ||
+      (scalar.value >= 65 && scalar.value <= 70) ||
+      (scalar.value >= 97 && scalar.value <= 102)
+    }
+  }
+
+  private static func uploadLiveActivityTokenEarly(activityId: String, journeyId: String, token: String) {
+    guard isValidHexApnsToken(token) else { return }
+    guard let defaults = UserDefaults(suiteName: sharedAppGroupId),
+          let userId = defaults.string(forKey: "deviceUserId")?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !userId.isEmpty,
+          let apiKey = defaults.string(forKey: "deviceApiKey")?.trimmingCharacters(in: .whitespacesAndNewlines),
+          !apiKey.isEmpty,
+          let url = validatedTokenUploadURL(from: defaults) else {
+      return
+    }
+
+    earlyObserverLock.lock()
+    if earlyUploadedTokens[activityId] == token {
+      earlyObserverLock.unlock()
+      return
+    }
+    earlyUploadedTokens[activityId] = token
+    earlyObserverLock.unlock()
+
+    var body: [String: Any] = [
+      "userId": userId,
+      "tokenType": "liveActivity",
+      "token": token,
+      "journeyId": journeyId,
+      "activityId": activityId
+    ]
+    let majorVersion = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    if majorVersion >= 15 && majorVersion <= 99 {
+      body["iosMajorVersion"] = majorVersion
+    }
+
+    guard let httpBody = try? JSONSerialization.data(withJSONObject: body) else {
+      earlyObserverLock.lock()
+      if earlyUploadedTokens[activityId] == token {
+        earlyUploadedTokens.removeValue(forKey: activityId)
+      }
+      earlyObserverLock.unlock()
+      return
+    }
+
+    var request = URLRequest(url: url)
+    request.httpMethod = "POST"
+    request.timeoutInterval = 15
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.setValue(userId, forHTTPHeaderField: "x-user-id")
+    request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
+    request.httpBody = httpBody
+
+    URLSession.shared.dataTask(with: request) { _, response, error in
+      let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+      if error != nil || statusCode < 200 || statusCode >= 300 {
+        earlyObserverLock.lock()
+        if earlyUploadedTokens[activityId] == token {
+          earlyUploadedTokens.removeValue(forKey: activityId)
+        }
+        earlyObserverLock.unlock()
+      }
+    }.resume()
+  }
 
   public func definition() -> ModuleDefinition {
     Name("MyCommuteLiveActivityModule")
 
     Events("onActivityUpdate", "onPushToStartTokenUpdate", "onLiveActivityPushTokenUpdate")
+
+    OnStartObserving("onActivityUpdate") {
+      self.startObservingActivityUpdateEventsAndDrain()
+    }
+
+    OnStopObserving("onActivityUpdate") {
+      self.stopObservingActivityUpdateEvents()
+    }
 
     OnCreate {
       self.startPushToStartObservation()
@@ -175,13 +357,31 @@ public class MyCommuteLiveActivityModule: Module {
       let isLoud = deliveryMode == "loud"
 
       let alertConfig: AlertConfiguration?
-      if isEscalationToSevere && cooldownPassed {
+      if isEscalationToSevere && cooldownPassed && isLoud {
         UserDefaults.standard.set(now, forKey: "last_alert_\(lineId)")
-        let sound: AlertConfiguration.AlertSound = isLoud ? .default : .named("silent.wav")
+        let trimmedStatus = state.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleText: String
+        if currentTier >= 3 && !trimmedStatus.isEmpty {
+          let headlineSeparators = [":", " — ", " - ", " ("]
+          var shortStatus = trimmedStatus
+          for sep in headlineSeparators {
+            if let range = shortStatus.range(of: sep) {
+              let prefix = String(shortStatus[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+              if !prefix.isEmpty {
+                shortStatus = prefix
+              }
+            }
+          }
+          titleText = (!shortStatus.isEmpty && shortStatus.count <= 48)
+            ? "\(state.lineName) \(shortStatus.lowercased())"
+            : "\(state.lineName) service disruption"
+        } else {
+          titleText = "\(state.lineName) severe delays"
+        }
         alertConfig = AlertConfiguration(
-          title: LocalizedStringResource("\(state.lineName) severe delays"),
+          title: LocalizedStringResource("\(titleText)"),
           body: LocalizedStringResource("\(state.statusText)"),
-          sound: sound
+          sound: .default
         )
       } else {
         alertConfig = nil
@@ -367,6 +567,18 @@ public class MyCommuteLiveActivityModule: Module {
       return self.getPushToStartTokenLocked()
     }
 
+    Function("getIosMajorVersion") { () -> Int in
+      Int(UIDevice.current.systemVersion.split(separator: ".").first ?? "") ?? 0
+    }
+
+    AsyncFunction("reconcileShushDisruptionActivities") { () -> Void in
+      guard #available(iOS 16.2, *) else { return }
+      self.reconcileShushDisruptionActivities(
+        Activity<MyCommuteLiveActivityAttributes>.activities,
+        incoming: nil
+      )
+    }
+
     AsyncFunction("getActiveLiveActivityTokens") { () -> [[String: String]] in
       return self.getActiveLiveActivityTokensLocked()
     }
@@ -454,6 +666,43 @@ public class MyCommuteLiveActivityModule: Module {
     return true
   }
 
+  private func emitOrBufferActivityUpdate(_ event: [String: Any]) {
+    stateLock.lock()
+    let shouldSend = isObservingActivityUpdates
+    if !shouldSend {
+      if pendingActivityUpdateEvents.count >= 64 {
+        pendingActivityUpdateEvents.removeFirst()
+      }
+      pendingActivityUpdateEvents.append(event)
+      stateLock.unlock()
+      return
+    }
+    stateLock.unlock()
+    self.sendEvent("onActivityUpdate", event)
+  }
+
+  private func startObservingActivityUpdateEventsAndDrain() {
+    stateLock.lock()
+    isObservingActivityUpdates = true
+    let buffered = pendingActivityUpdateEvents
+    pendingActivityUpdateEvents.removeAll()
+    stateLock.unlock()
+
+    guard !buffered.isEmpty else { return }
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      for event in buffered {
+        self.emitOrBufferActivityUpdate(event)
+      }
+    }
+  }
+
+  private func stopObservingActivityUpdateEvents() {
+    stateLock.lock()
+    isObservingActivityUpdates = false
+    stateLock.unlock()
+  }
+
   private func cancelAllObservations() {
     stateLock.lock()
     let ptsTask = pushToStartTask
@@ -502,12 +751,15 @@ public class MyCommuteLiveActivityModule: Module {
   }
 
   private static func normalizeLineId(_ rawLineId: String) -> String {
-    let trimmed = rawLineId
+    var trimmed = rawLineId
       .lowercased()
       .replacingOccurrences(of: " line", with: "")
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .replacingOccurrences(of: "&", with: "-")
       .replacingOccurrences(of: " ", with: "-")
+    while trimmed.hasSuffix("-line") {
+      trimmed = String(trimmed.dropLast("-line".count))
+    }
     let compact = trimmed.replacingOccurrences(of: "-", with: "")
     if compact == "hammersmith" || compact == "hammersmithcity" {
       return "hammersmith-city"
@@ -620,7 +872,7 @@ public class MyCommuteLiveActivityModule: Module {
       for old in group where old.id != kept.id {
         let oldTask = self.markSupersededAndCancelTask(activityId: old.id)
         oldTask?.cancel()
-        self.sendEvent("onActivityUpdate", [
+        self.emitOrBufferActivityUpdate([
           "type": "shush_superseded",
           "activityId": old.id,
           "journeyId": old.attributes.journeyId,
@@ -636,6 +888,10 @@ public class MyCommuteLiveActivityModule: Module {
   @available(iOS 16.2, *)
   private func observePushTokenUpdates(for activity: Activity<MyCommuteLiveActivityAttributes>) {
     guard activity.activityState != .ended && activity.activityState != .dismissed else { return }
+    // Note: ActivityKit does not expose `Activity.pushType` on `Activity<Attributes>` (and `PushType`
+    // is a struct, not an enum). On iOS 18+, `.channel` activities started without `input-push-token`
+    // yield `pushToken == nil` and emit no per-card token from `pushTokenUpdates`, so empty tokens
+    // are safely ignored without registering or sending anything to the backend.
     let activityId = activity.id
     let journeyId = activity.attributes.journeyId
 

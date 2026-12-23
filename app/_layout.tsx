@@ -60,7 +60,7 @@ if (Platform.OS !== 'web') {
       const lineId = (typeof data?.lineId === 'string' ? data.lineId : undefined) || resolveRerouteTarget(data);
       const deliveryMode = useUserPreferencesStore.getState().shushPreferences?.alertDeliveryMode || 'shush';
 
-      if (deliveryMode === 'off' || (lineId && useUserPreferencesStore.getState().isLineSilencedToday(lineId))) {
+      if (deliveryMode === 'off') {
         console.log(`[NotificationHandler] Remote/foreground alert suppressed (mode: ${deliveryMode}, line: ${lineId}).`);
         return {
           shouldShowAlert: false,
@@ -68,6 +68,17 @@ if (Platform.OS !== 'web') {
           shouldSetBadge: false,
           shouldShowBanner: false,
           shouldShowList: false,
+        };
+      }
+
+      if (lineId && useUserPreferencesStore.getState().isLineSilencedToday(lineId)) {
+        console.log(`[NotificationHandler] Line silenced today — quiet banner (mode: ${deliveryMode}, line: ${lineId}).`);
+        return {
+          shouldShowAlert: true,
+          shouldPlaySound: false,
+          shouldSetBadge: true,
+          shouldShowBanner: true,
+          shouldShowList: true,
         };
       }
 
@@ -294,9 +305,6 @@ export default function RootLayout() {
       if (nextAppState === 'background') {
         lastBackgroundTime = Date.now();
       } else if (nextAppState === 'active') {
-        void LiveActivityService.flushPendingTokenSync().catch(() => {
-          console.warn('Failed to flush pending Live Activity token sync');
-        });
         void flushPendingWatchedLinesSync().catch(() => {
           console.warn('Failed to flush pending watched lines sync');
         });

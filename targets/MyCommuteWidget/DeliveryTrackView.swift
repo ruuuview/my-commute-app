@@ -340,7 +340,7 @@ public struct DeliveryTrackView: View {
 
   func disruptionStatusColor(for tier: Int) -> Color {
     tier == 1 ? Color(hex: 0xFFB000)
-      : tier == 0 ? Color(hex: 0xFFB000)
+      : tier == 0 ? Color(hex: 0x30D158)
       : Color(hex: 0xFF3B30)
   }
 
@@ -415,6 +415,17 @@ public struct DeliveryTrackView: View {
     return map[norm] ?? String(name.prefix(4)).uppercased()
   }
 
+  private static let strictQueryValueAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-"))
+
+  private static func sanctionedQueryURL(base: String, key: String, value: String) -> URL? {
+    let clean = value.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !clean.isEmpty,
+          let encoded = clean.addingPercentEncoding(withAllowedCharacters: strictQueryValueAllowed) else {
+      return nil
+    }
+    return URL(string: "\(base)?\(key)=\(encoded)")
+  }
+
   // MARK: - Phase 0: Line Picker (Multi-Line Hub)
   private var linePickerView: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -437,8 +448,12 @@ public struct DeliveryTrackView: View {
                   lineChip(lineId: line)
                 }
                 .buttonStyle(.plain)
-              } else {
-                Link(destination: URL(string: "mycommute://line-select?line=\(line)")!) {
+              } else if let lineURL = Self.sanctionedQueryURL(
+                base: "mycommute://line-select",
+                key: "line",
+                value: line
+              ) {
+                Link(destination: lineURL) {
                   lineChip(lineId: line)
                 }
               }
@@ -816,8 +831,13 @@ public struct DeliveryTrackView: View {
   // renders solely on `state.isEscalated`.
   @ViewBuilder
   private var detourSlot: some View {
-    if (state.severityTier >= 2 || state.isEscalated) && !lineId.isEmpty {
-      Link(destination: URL(string: "mycommute://reroute?line=\(lineId)")!) {
+    if (state.severityTier >= 2 || state.isEscalated) && !lineId.isEmpty,
+       let rerouteDestination = Self.sanctionedQueryURL(
+         base: "mycommute://reroute",
+         key: "line",
+         value: lineId
+       ) {
+      Link(destination: rerouteDestination) {
         HStack(spacing: 6) {
           Image(systemName: "signpost.right.and.left.fill").font(.system(size: 13, weight: .semibold))
           Text("View Reroute").font(.system(size: 13, weight: .semibold))

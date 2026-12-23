@@ -69,9 +69,9 @@ function formatTimeString(date: Date): string {
 export const AlertHoursSheet: React.FC<Props> = ({ visible, onClose }) => {
   const insets = useSafeAreaInsets();
   const reduceTransparency = useReduceTransparency();
-  const alertHoursMode = useUserPreferencesStore((s) => s.alertHoursMode || 'custom');
-  const alertWindowStart = useUserPreferencesStore((s) => s.alertWindowStart || '06:00');
-  const alertWindowEnd = useUserPreferencesStore((s) => s.alertWindowEnd || '22:00');
+  const alertHoursMode = useUserPreferencesStore((s) => s.alertHoursMode || '24h');
+  const alertWindowStart = useUserPreferencesStore((s) => s.alertWindowStart || '00:00');
+  const alertWindowEnd = useUserPreferencesStore((s) => s.alertWindowEnd || '23:59');
   const severeBypassAlertHours = useUserPreferencesStore((s) => s.severeBypassAlertHours !== false);
   const setAlertHoursMode = useUserPreferencesStore((s) => s.setAlertHoursMode);
   const setAlertHours = useUserPreferencesStore((s) => s.setAlertHours);

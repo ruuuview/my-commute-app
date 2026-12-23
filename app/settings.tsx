@@ -41,6 +41,7 @@ import {
 } from '../store/permissionOrchestrator';
 import { syncGeofencesAsync } from '../services/backgroundTask';
 import { syncPushTokenWithBackend, syncAlertDeliveryMode } from '../services/notificationRegistrationService';
+import { dismissDisruptionNotification } from '../services/notifications/dispatch';
 import { scheduleCalendarCommuteAlerts, cancelCalendarCommuteAlerts } from '../services/calendarScheduler';
 import { ProStatusCard } from '../components/ProStatusCard';
 import { FixItSheet } from '../components/FixItSheet';
@@ -116,8 +117,8 @@ export default function SettingsScreen() {
       completedJourneys: s.completedJourneys,
       pinnedStations: s.pinnedStations || [],
       alertHoursMode: s.alertHoursMode || (s.alertWindowStart === '00:00' && s.alertWindowEnd === '23:59' ? '24h' : 'custom'),
-      alertWindowStart: s.alertWindowStart || '06:00',
-      alertWindowEnd: s.alertWindowEnd || '22:00',
+      alertWindowStart: s.alertWindowStart || '00:00',
+      alertWindowEnd: s.alertWindowEnd || '23:59',
       severeBypassAlertHours: s.severeBypassAlertHours !== false,
       setSevereBypassAlertHours: s.setSevereBypassAlertHours,
       shushPreferences: s.shushPreferences,
@@ -144,10 +145,55 @@ export default function SettingsScreen() {
       if (hapticsEnabled) {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => { });
       }
+      const previousMode = useUserPreferencesStore.getState().shushPreferences.alertDeliveryMode;
       setAlertDeliveryMode(mode);
       // Sync the mode to the backend profile immediately; offline changes are
       // MMKV-queued inside the service and flushed on the next sync cycle.
       void syncAlertDeliveryMode(mode);
+
+      // Shush → Normal/Off: end any open Shush card on the client so client
+      // and server stay in sync. Normal/Off → Shush: clear only line-disruption
+      // banners (Delay Repay reminders untouched) so the fresh Shush card starts clean.
+      if (previousMode === 'shush' && (mode === 'loud' || mode === 'off')) {
+        void LiveActivityService.end('switched_from_shush', 'shush');
+      }
+      if (mode === 'shush' && previousMode !== 'shush') {
+        const selectedLines = useUserPreferencesStore.getState().selectedLines || [];
+        for (const lineId of selectedLines) {
+          void dismissDisruptionNotification({ lineId });
+        }
+        if (
+          typeof Notifications.getPresentedNotificationsAsync === 'function' &&
+          typeof Notifications.dismissNotificationAsync === 'function'
+        ) {
+          void Notifications.getPresentedNotificationsAsync()
+            .then((presented) => {
+              for (const n of presented || []) {
+                const id = n?.request?.identifier || '';
+                const content = n?.request?.content;
+                const threadId =
+                  content && 'threadIdentifier' in content && typeof content.threadIdentifier === 'string'
+                    ? content.threadIdentifier
+                    : '';
+                const data = content?.data as Record<string, any> | undefined;
+                const isClaimReminder =
+                  content?.categoryIdentifier === 'CLAIM_REMINDER' ||
+                  data?.type === 'CLAIM_REMINDER' ||
+                  data?.claimId != null;
+                const isLineDisruption =
+                  !isClaimReminder &&
+                  (id.startsWith('line-disruption-') ||
+                    threadId.startsWith('line-disruption-') ||
+                    data?.action === 'show-disruption');
+                if (isLineDisruption && id) {
+                  void Notifications.dismissNotificationAsync(id).catch(() => {});
+                }
+              }
+            })
+            .catch(() => {});
+        }
+      }
+
       if (mode === 'off') {
         void LiveActivityService.end('switched_to_off');
         track('shush_mode_disabled', { newMode: mode });
@@ -161,6 +207,7 @@ export default function SettingsScreen() {
           setTimeSensitiveStatus(refreshed);
         }
       } else {
+        void LiveActivityService.end('switched_to_loud');
         track('shush_mode_disabled', { newMode: mode });
       }
     },

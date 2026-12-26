@@ -24,6 +24,7 @@ const mockFallbackModule = {
   getManualShushDate: async () => null,
   setManualShushDate: async () => {},
   registerNotificationCategories: async () => {},
+  syncDeviceCredentials: async (_apiUrl: string, _userId: string, _apiKey: string) => {},
   getPushToStartToken: async () => null,
   getActiveLiveActivityTokens: async (): Promise<ActiveLiveActivityTokenEntry[]> => [],
   addListener: () => ({ remove: () => {} }),
@@ -121,6 +122,8 @@ export interface MyCommuteLiveActivity {
   setManualShushDate(epochSeconds: number | null): Promise<void>;
   /** Registers native UNNotificationCategory with UNNotificationActionIcon for REROUTE_ONLY. */
   registerNotificationCategories(): Promise<void>;
+  /** Persists device identity into App Group UserDefaults for pre-RN Shush token uploads. */
+  syncDeviceCredentials(apiUrl: string, userId: string, apiKey: string): Promise<void>;
   /** Bridge-cached Push-to-Start token (hex), or null when none has been emitted yet. */
   getPushToStartToken(): Promise<string | null>;
   /** Active Live Activity tokens currently observed by the native bridge. */

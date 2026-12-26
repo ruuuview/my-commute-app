@@ -56,11 +56,15 @@ public class MyCommuteLiveActivityModule: Module {
       return
     }
     let task = Task {
+      reconcileShushDisruptionActivitiesEarly()
       for activity in Activity<MyCommuteLiveActivityAttributes>.activities {
         observeEarlyTokenUpdates(for: activity)
       }
       for await activity in Activity<MyCommuteLiveActivityAttributes>.activityUpdates {
         if Task.isCancelled { return }
+        if isShushDisruptionActivity(activity) {
+          reconcileShushDisruptionActivitiesEarly(incoming: activity)
+        }
         observeEarlyTokenUpdates(for: activity)
       }
     }
@@ -141,6 +145,76 @@ public class MyCommuteLiveActivityModule: Module {
       (scalar.value >= 48 && scalar.value <= 57) ||
       (scalar.value >= 65 && scalar.value <= 70) ||
       (scalar.value >= 97 && scalar.value <= 102)
+    }
+  }
+
+  @available(iOS 17.2, *)
+  private static func reconcileShushDisruptionActivitiesEarly(
+    incoming: Activity<MyCommuteLiveActivityAttributes>? = nil
+  ) {
+    var byId: [String: Activity<MyCommuteLiveActivityAttributes>] = [:]
+    for act in Activity<MyCommuteLiveActivityAttributes>.activities {
+      byId[act.id] = act
+    }
+    if let incoming = incoming {
+      byId[incoming.id] = incoming
+    }
+
+    var shushByLine: [String: [Activity<MyCommuteLiveActivityAttributes>]] = [:]
+    for act in byId.values {
+      guard isShushDisruptionActivity(act) else { continue }
+      guard act.activityState != .ended && act.activityState != .dismissed else { continue }
+      let normLineId = normalizeLineId(act.attributes.lineId)
+      guard !normLineId.isEmpty else { continue }
+      shushByLine[normLineId, default: []].append(act)
+    }
+
+    for (_, group) in shushByLine where group.count > 1 {
+      guard let kept = group.max(by: { a, b in
+        let tsA = max(a.content.state.sessionStartTime, a.content.state.etaTimestamp)
+        let tsB = max(b.content.state.sessionStartTime, b.content.state.etaTimestamp)
+        if tsA != tsB { return tsA < tsB }
+        return a.id < b.id
+      }) else { continue }
+
+      for old in group where old.id != kept.id {
+        earlyObserverLock.lock()
+        let oldTask = earlyObservedTokenTasks.removeValue(forKey: old.id)
+        earlyUploadedTokens.removeValue(forKey: old.id)
+        earlyObserverLock.unlock()
+        oldTask?.cancel()
+        Task {
+          await old.end(nil, dismissalPolicy: .immediate)
+        }
+      }
+    }
+  }
+
+  public static func persistDeviceCredentials(apiUrl: String?, userId: String?, apiKey: String?) {
+    guard let defaults = UserDefaults(suiteName: sharedAppGroupId) else { return }
+    var updated = false
+    if let rawUrl = apiUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+       !rawUrl.isEmpty,
+       let parsed = URLComponents(string: rawUrl),
+       parsed.scheme?.lowercased() == "https",
+       let host = parsed.host?.lowercased(),
+       allowedTokenUploadHosts.contains(host),
+       parsed.user == nil,
+       parsed.password == nil,
+       parsed.port == nil || parsed.port == 443 {
+      defaults.set(rawUrl, forKey: "backendApiUrl")
+      updated = true
+    }
+    if let cleanUserId = userId?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanUserId.isEmpty {
+      defaults.set(cleanUserId, forKey: "deviceUserId")
+      updated = true
+    }
+    if let cleanApiKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanApiKey.isEmpty {
+      defaults.set(cleanApiKey, forKey: "deviceApiKey")
+      updated = true
+    }
+    if updated {
+      defaults.synchronize()
     }
   }
 
@@ -577,6 +651,10 @@ public class MyCommuteLiveActivityModule: Module {
         Activity<MyCommuteLiveActivityAttributes>.activities,
         incoming: nil
       )
+    }
+
+    AsyncFunction("syncDeviceCredentials") { (apiUrl: String?, userId: String?, apiKey: String?) -> Void in
+      Self.persistDeviceCredentials(apiUrl: apiUrl, userId: userId, apiKey: apiKey)
     }
 
     AsyncFunction("getActiveLiveActivityTokens") { () -> [[String: String]] in

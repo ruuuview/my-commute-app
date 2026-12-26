@@ -561,6 +561,34 @@ describe('iOS JS Wave 1 invariants', () => {
     });
   });
 
+  describe('10. Shush-only App Group credential sync & early dedup', () => {
+    it('syncs App Group credentials when resolveDeviceIdentity resolves without requiring a journey card', async () => {
+      const mod = require('../modules/my-commute-live-activity').default;
+      mod.syncDeviceCredentials = jest.fn().mockResolvedValue(undefined);
+      const { LiveActivityService } = require('../services/LiveActivityService');
+      try {
+        LiveActivityService.initTokenListeners();
+        await flushMicrotasks();
+        expect(mod.syncDeviceCredentials).toHaveBeenCalledWith(
+          APP_CONFIG.BACKEND_URL,
+          'wave1-user-123',
+          'wave1-api-key-456'
+        );
+      } finally {
+        LiveActivityService._resetTokenListenersForTesting?.();
+      }
+    });
+
+    it('wires reconcileShushDisruptionActivitiesEarly in startEarlyActivityTokenObserverIfNeeded and exposes syncDeviceCredentials', () => {
+      const swift = fs.readFileSync(
+        path.resolve(__dirname, '../modules/my-commute-live-activity/ios/MyCommuteLiveActivityModule.swift'),
+        'utf8'
+      );
+      expect(swift).toContain('AsyncFunction("syncDeviceCredentials")');
+      expect(swift).toContain('reconcileShushDisruptionActivitiesEarly()');
+    });
+  });
+
   // Sanity guard for unused import warning
   it('uses expected backend url', () => {
     expect(APP_CONFIG.BACKEND_URL).toBeTruthy();

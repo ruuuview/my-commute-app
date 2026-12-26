@@ -216,13 +216,29 @@ export class LiveActivityService {
   private static lastUpdateTimeByCard: Record<string, number> = {};
   private static cachedDeviceIdentity: { userId: string; apiKey: string } | null = null;
 
+  private static syncNativeDeviceCredentials(identity: { userId: string; apiKey: string }): void {
+    if (Platform.OS !== 'ios') return;
+    try {
+      const mod = MyCommuteLiveActivityModuleDefault as {
+        syncDeviceCredentials?: (apiUrl: string, userId: string, apiKey: string) => Promise<void>;
+      };
+      if (typeof mod?.syncDeviceCredentials === 'function') {
+        void mod.syncDeviceCredentials(APP_CONFIG.BACKEND_URL, identity.userId, identity.apiKey).catch(() => {});
+      }
+    } catch {
+      // Non-fatal: JS upload path still works when app is foregrounded.
+    }
+  }
+
   private static async resolveDeviceIdentity(): Promise<{ userId: string; apiKey: string } | null> {
     if (this.cachedDeviceIdentity) {
+      this.syncNativeDeviceCredentials(this.cachedDeviceIdentity);
       return this.cachedDeviceIdentity;
     }
     const identity = await ensureDeviceIdentity().catch(() => null);
     if (identity?.userId && identity?.apiKey) {
       this.cachedDeviceIdentity = identity;
+      this.syncNativeDeviceCredentials(identity);
       return identity;
     }
     return null;
@@ -653,6 +669,7 @@ export class LiveActivityService {
     if (this.tokenSubscriptions.length > 0 || this.appStateSubscription) return;
 
     try {
+      void this.resolveDeviceIdentity();
       const subStart = addPushToStartListener((event) => {
         if (!event?.token) return;
         console.log('[LiveActivityService] Push-to-Start token updated:', this.redactToken(event.token));

@@ -139,6 +139,17 @@ describe('iOS JS Wave 1 invariants', () => {
       const endIdx = appStateBlock.indexOf('return () => {');
       expect(appStateBlock.slice(0, endIdx)).not.toContain('flushPendingTokenSync');
     });
+
+    it('dismisses the matching Shush Live Activity card when tapping the card or Reroute deep link', () => {
+      const src = fs.readFileSync(
+        path.resolve(__dirname, '../app/_layout.tsx'),
+        'utf8'
+      );
+      const handlerStart = src.indexOf('const handleWidgetUrl');
+      const handlerEnd = src.indexOf('Linking.addEventListener', handlerStart);
+      const block = src.slice(handlerStart, handlerEnd);
+      expect(block).toContain("LiveActivityService.end('shush_tapped', 'shush', `disruption-${lineId}`)");
+    });
   });
 
   describe('4. settings.tsx delivery mode transitions', () => {

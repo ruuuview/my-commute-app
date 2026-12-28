@@ -350,6 +350,9 @@ export default function RootLayout() {
         data = null;
       }
       const lineId = resolveRerouteTarget(data);
+      if (lineId) {
+        void LiveActivityService.end('shush_tapped', 'shush', `disruption-${lineId}`).catch(() => {});
+      }
       const timer = setTimeout(() => {
         if (lineId) {
           navigateToIntent(router, {

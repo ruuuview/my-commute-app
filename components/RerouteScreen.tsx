@@ -404,14 +404,14 @@ export default function RerouteScreen({
       <View style={s.ctaSection}>
         <BouncyPressable
           onPress={handleOpenGoogleMaps}
-          style={s.primaryCta}
+          style={s.secondaryCta}
         >
           <ICON.googleMaps
             size={15}
-            color="#07103a"
+            color="rgba(255,255,255,0.85)"
             style={{ marginRight: 6 }}
           />
-          <Text style={s.primaryCtaText} numberOfLines={1}>
+          <Text style={s.secondaryCtaText} numberOfLines={1}>
             Google Maps
           </Text>
         </BouncyPressable>

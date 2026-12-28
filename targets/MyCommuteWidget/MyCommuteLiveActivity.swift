@@ -171,6 +171,7 @@ struct MyCommuteLiveActivityWidget: Widget {
           if context.attributes.isShushCard {
             DisruptionExpandedBottomView(state: context.state, lineId: context.attributes.lineId)
               .padding(.horizontal, 4)
+              .padding(.bottom, 6)
           } else {
             DeliveryTrackView(attributes: context.attributes, state: context.state, lineId: context.attributes.lineId)
           }

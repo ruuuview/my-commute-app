@@ -337,7 +337,7 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       const start = deliveryTrack.indexOf('public struct DisruptionExpandedBottomView');
       const block = deliveryTrack.slice(start);
       expect(block).toMatch(/if let cause = resolvedDisruptionCause[\s\S]*?Text\(cause\)[\s\S]*?\.truncationMode\(\.tail\)/);
-      expect(block).toMatch(/HStack\s*\{\s*Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)\s*\}/);
+      expect(block).toMatch(/HStack\s*\{[\s\S]*?if let alertDate = alertArrivalDate[\s\S]*?Image\(systemName: "clock"\)[\s\S]*?Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)\s*\}/);
     });
 
     it('verifies the compact island never fabricates a 2m ETA when none is known', () => {

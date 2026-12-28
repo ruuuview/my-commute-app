@@ -1030,21 +1030,37 @@ public struct DisruptionExpandedBottomView: View {
     return nil
   }
 
+  private var alertArrivalDate: Date? {
+    let ts = state.etaTimestamp > 1_000_000_000 ? state.etaTimestamp : state.sessionStartTime
+    return ts > 1_000_000_000 ? Date(timeIntervalSince1970: TimeInterval(ts)) : nil
+  }
+
   public var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
-      // Middle: Real TfL cause text
+    VStack(alignment: .leading, spacing: 8) {
+      // Middle: Real TfL cause text matching Lock Screen Shush card
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
-          .font(.system(size: 12, weight: .medium))
-          .foregroundColor(.white.opacity(0.90))
-          .lineSpacing(1.5)
+          .font(.system(size: 13, weight: .medium))
+          .foregroundColor(.white.opacity(0.92))
+          .lineSpacing(2)
           .lineLimit(4)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }
 
-      // Bottom row: Spacer on left, reroute chip on bottom right
+      // Bottom row: calm arrival clock on the left, reroute chip on the bottom right
       HStack {
+        if let alertDate = alertArrivalDate {
+          HStack(spacing: 4) {
+            Image(systemName: "clock")
+              .font(.system(size: 11, weight: .medium))
+            Text(alertDate.formatted(date: .omitted, time: .shortened))
+              .font(.system(size: 11.5, weight: .medium))
+              .monospacedDigit()
+          }
+          .foregroundColor(.white.opacity(0.55))
+          .accessibilityLabel("Alert arrived at \(alertDate.formatted(date: .omitted, time: .shortened))")
+        }
         Spacer()
         HighlightedRerouteChip(lineId: lineId)
       }

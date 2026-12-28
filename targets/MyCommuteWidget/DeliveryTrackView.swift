@@ -285,7 +285,7 @@ public struct DeliveryTrackView: View {
           .font(.system(size: 13, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
           .lineSpacing(2)
-          .lineLimit(5)
+          .lineLimit(4)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }

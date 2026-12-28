@@ -14,7 +14,7 @@
     },
     "ios": {
       "appleTeamId": "PM83YLJ8T9",
-      "buildNumber": "731",
+      "buildNumber": "732",
       "supportsTablet": false,
       "requireFullScreen": true,
       "bundleIdentifier": "com.mycommute.app",

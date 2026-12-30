@@ -222,8 +222,8 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(deliveryTrack).toContain('public struct DisruptionStatusLabel: View');
       // Top row: frosted header band with AccentBar + ViewThatFits identities on left, DisruptionStatusLabel on right
       expect(deliveryTrack).toMatch(/HStack\(spacing: 8\)\s*\{\s*AccentBar\(lineId: lineId,\s*width:\s*4,\s*height:\s*16\)[\s\S]*?ViewThatFits\(in: \.horizontal\)[\s\S]*?Text\(lineDisplayName\)[\s\S]*?Text\(lineShortCode\)[\s\S]*?Spacer\(minLength: 6\)[\s\S]*?DisruptionStatusLabel\(state: state,\s*iconSize: 18\)[\s\S]*?\}\s*\.padding\(\.horizontal, 10\)\s*\.padding\(\.vertical, 6\)\s*\.background\(Color\.white\.opacity\(0\.08\), in: RoundedRectangle\(cornerRadius: 10\)\)/);
-      // Middle: Real TfL cause with lineLimit(4), truncationMode(.tail), fixedSize
-      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)[\s\S]*?\.lineLimit\(4\)[\s\S]*?\.truncationMode\(\.tail\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/);
+      // Middle: Real TfL cause with lineLimit(6), minimumScaleFactor, truncationMode(.tail), fixedSize
+      expect(deliveryTrack).toMatch(/if let cause = resolvedDisruptionCause(,\s*!cause\.isEmpty)?\s*\{\s*Text\(cause\)[\s\S]*?\.lineLimit\(6\)[\s\S]*?\.minimumScaleFactor\(0\.85\)[\s\S]*?\.truncationMode\(\.tail\)[\s\S]*?\.fixedSize\(horizontal: false, vertical: true\)/);
       // Bottom row: calm arrival clock on left, Spacer, reroute chip on bottom right
       expect(deliveryTrack).toMatch(/HStack\s*\{[\s\S]*?if let alertDate = alertArrivalDate[\s\S]*?Image\(systemName: "clock"\)[\s\S]*?alertDate\.formatted\(date: \.omitted, time: \.shortened\)[\s\S]*?Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)/);
     });

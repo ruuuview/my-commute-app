@@ -275,7 +275,7 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
   });
 
   describe('Invariant 6: Disruption Reason & Dynamic Island Expanded Elaborated Copy Parity', () => {
-    it('verifies DisruptionExpandedBottomView expands reason copy up to 3 lines (lineLimit 3)', () => {
+    it('verifies DisruptionExpandedBottomView expands reason copy up to 6 lines with scale factor', () => {
       const deliveryTrackSwift = fs.readFileSync(
         path.resolve(__dirname, '../targets/MyCommuteWidget/DeliveryTrackView.swift'),
         'utf8'
@@ -283,7 +283,8 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       const bottomViewBlock = deliveryTrackSwift.substring(
         deliveryTrackSwift.indexOf('struct DisruptionExpandedBottomView')
       );
-      expect(bottomViewBlock).toContain('.lineLimit(4)');
+      expect(bottomViewBlock).toContain('.lineLimit(6)');
+      expect(bottomViewBlock).toContain('.minimumScaleFactor(0.85)');
       expect(bottomViewBlock).not.toContain('.lineLimit(3)');
     });
 
@@ -303,8 +304,9 @@ describe('Shush Disruption Card & Push Notification Parity Invariants', () => {
       // Must NOT truncate at first period
       expect(fnBody).not.toContain('firstIndex(of: ".")');
 
-      // Must support full lockscreen / Live Activity budget of 260 characters
-      expect(fnBody).toContain('max: Int = 260');
+      // Must support full lockscreen / Live Activity budget of 340 characters without dangling punctuation
+      expect(fnBody).toContain('max: Int = 340');
+      expect(fnBody).toMatch(/trimmingCharacters\(in:\s*CharacterSet\(charactersIn:\s*"[^"]*-/);
     });
 
     it('verifies resolvedDisruptionHeadline prioritizes authentic specific status descriptions', () => {

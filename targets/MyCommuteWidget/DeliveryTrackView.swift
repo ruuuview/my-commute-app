@@ -5,7 +5,8 @@
 // Phase 1: Approaching Platform (Train coming to your station)
 // Phase 2: In-Transit (Your ride to next stop)
 // Phase 3: Arrived Summary (Auto-dismissing)
-// Zero wall-clock timestamps (08:36), zero stopwatches (08:24), zero compass text (Rule 15).
+// Zero stopwatches (08:24), zero countdown wall-clock ETAs on Journey cards, zero compass text (Rule 15).
+// Disruption cards show a calm alert arrival clock (e.g. 18:58) on the bottom-left.
 
 import SwiftUI
 import ActivityKit
@@ -250,7 +251,7 @@ public struct DeliveryTrackView: View {
   // MARK: - Dedicated Disruption Takeover View (Severity Tier >= 2)
   // Single-column natural hierarchy:
   // Top row: Line Identity (AccentBar + ViewThatFits with lineDisplayName and lineShortCode) on left ── Spacer(minLength: 6) ── DisruptionStatusLabel(state: state, iconSize: 18) on right.
-  // Middle: Real TfL cause (resolvedDisruptionCause) with lineLimit(3), .truncationMode(.tail), fixedSize(horizontal: false, vertical: true).
+  // Middle: Real TfL cause (resolvedDisruptionCause) with lineLimit(6), .minimumScaleFactor(0.85), .truncationMode(.tail), fixedSize(horizontal: false, vertical: true).
   // Bottom row: Spacer() on left ── HighlightedRerouteChip(lineId: lineId) on bottom right.
   private var disruptionView: some View {
     VStack(alignment: .leading, spacing: 8) {
@@ -282,10 +283,11 @@ public struct DeliveryTrackView: View {
       // Middle: Real TfL cause only — reason field first, zero fake fallback filler.
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
-          .font(.system(size: 13, weight: .medium))
+          .font(.system(size: 12, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
-          .lineSpacing(2)
-          .lineLimit(4)
+          .lineSpacing(1.5)
+          .lineLimit(6)
+          .minimumScaleFactor(0.85)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }
@@ -958,8 +960,8 @@ public struct DeliveryTrackView: View {
 /// - Strips redundant line prefixes: "Bakerloo Line: ", "Docklands Light Railway: ", "DLR: "
 /// - Strips redundant leading status headlines when followed by separator/parentheses (e.g. "Part Closure (No service...)" -> "No service...")
 /// - Preserves full authentic route bounds, closed stations, and times (does NOT strip "due to" and does NOT cut at the first period)
-/// - Enforces maximum budget of 260 characters, preferring a clean sentence boundary
-public func cleanDisruptionReason(_ raw: String, max: Int = 260) -> String? {
+/// - Enforces maximum budget of 340 characters, preferring a clean sentence boundary
+public func cleanDisruptionReason(_ raw: String, max: Int = 340) -> String? {
   var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
   guard !s.isEmpty else { return nil }
 
@@ -1021,9 +1023,10 @@ public func cleanDisruptionReason(_ raw: String, max: Int = 260) -> String? {
       }
     }
     if let lastSpace = trimmed.lastIndex(of: " ") {
-      s = String(trimmed[..<lastSpace]) + "…"
+      let cut = String(trimmed[..<lastSpace]).trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:-—("))
+      s = cut + "…"
     } else {
-      s = trimmed + "…"
+      s = trimmed.trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:-—(")) + "…"
     }
   }
   return s
@@ -1139,10 +1142,11 @@ public struct DisruptionExpandedBottomView: View {
       // Middle: Real TfL cause text matching Lock Screen Shush card
       if let cause = resolvedDisruptionCause, !cause.isEmpty {
         Text(cause)
-          .font(.system(size: 13, weight: .medium))
+          .font(.system(size: 12, weight: .medium))
           .foregroundColor(.white.opacity(0.92))
-          .lineSpacing(2)
-          .lineLimit(4)
+          .lineSpacing(1.5)
+          .lineLimit(6)
+          .minimumScaleFactor(0.85)
           .truncationMode(.tail)
           .fixedSize(horizontal: false, vertical: true)
       }

@@ -30,7 +30,7 @@ import { useUserPreferencesStore } from '../store/userPreferencesStore';
 import { useLineDataStore, LineStatus } from '../store/lineDataStore';
 import { GLASS, DUE_TIME_STYLE, PREMIUM_BUTTON } from '../theme/colors';
 import { NORTHERN_SHADES } from '../constants/lineColors';
-import type { NormalizedDeparture } from '../services/apiService';
+import { fetchFirstTrain, type FirstTrainResponse, type NormalizedDeparture } from '../services/apiService';
 import { fetchOnce, getCachedArrivals, getCachedArrivalEntry } from '../services/stationArrivalsStore';
 import { getVisibleArrivals } from '../selectors/stationLines';
 import { getSeverityColor } from '../utils/getSeverityColor';
@@ -106,6 +106,7 @@ export default function StationDetailScreen({
   const [loading, setLoading] = useState<boolean>(!initialDepartures?.length);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<Date | null>(() => (initialDepartures?.length ? new Date() : null));
+  const [firstTrainData, setFirstTrainData] = useState<FirstTrainResponse | null>(null);
   const requestIdRef = useRef(0);
   const isFetchingRef = useRef(false);
 
@@ -124,6 +125,56 @@ export default function StationDetailScreen({
   const toggleFilter = useUserPreferencesStore(
     state => (state as any).toggleStationFilter
   );
+  const pinnedStations = useUserPreferencesStore(
+    state => (state as any).pinnedStations ?? []
+  ) as { id: string; name: string; lines?: string[]; role?: string }[];
+
+  const pairedDestination = useMemo(() => {
+    const others = pinnedStations.filter(st => st?.id && st.id !== stationId);
+    if (others.length === 0) return null;
+    const current = pinnedStations.find(st => st?.id === stationId);
+    if (current?.role === 'home') {
+      return others.find(st => st.role === 'work') ?? others[0];
+    }
+    if (current?.role === 'work') {
+      return others.find(st => st.role === 'home') ?? others[0];
+    }
+    return others[0];
+  }, [pinnedStations, stationId]);
+
+  const pairedDestName = useMemo(() => {
+    if (!pairedDestination?.name) return '';
+    return String(pairedDestination.name)
+      .replace(/\s*(?:Underground Station|Elizabeth line Station|Overground Station|DLR Station|Rail Station|Station)$/i, '')
+      .trim();
+  }, [pairedDestination?.name]);
+
+  const primaryLineForFirstTrain = useMemo(() => {
+    if (selectedLines.length === 0) return undefined;
+    const current = pinnedStations.find(st => st?.id === stationId);
+    const shared = current?.lines?.find(l => selectedLines.includes(l));
+    return shared ?? selectedLines[0];
+  }, [pinnedStations, stationId, selectedLines]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!pairedDestination?.id) {
+      setFirstTrainData(null);
+      return;
+    }
+    fetchFirstTrain(stationId, pairedDestination.id, primaryLineForFirstTrain)
+      .then(result => {
+        if (!cancelled) {
+          setFirstTrainData(result?.firstTrain ? result : null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setFirstTrainData(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [stationId, pairedDestination?.id, primaryLineForFirstTrain]);
 
   const cleanName = String(stationName ?? '')
     .replace(/\s*(?:Underground Station|Elizabeth line Station|Overground Station|DLR Station|Rail Station|Station)$/i, '')
@@ -267,100 +318,29 @@ export default function StationDetailScreen({
   // ── Render a line section as a glass card ─────────────────────
   const NIGHT_TUBE_LINES = new Set(['central', 'jubilee', 'northern', 'piccadilly', 'victoria']);
 
-  const LINE_TERMINALS_MAP: Record<string, { outbound: string; inbound: string }> = {
-    northern: { outbound: 'Edgware', inbound: 'Morden' },
-    central: { outbound: 'Epping', inbound: 'West Ruislip' },
-    victoria: { outbound: 'Walthamstow', inbound: 'Brixton' },
-    jubilee: { outbound: 'Stratford', inbound: 'Stanmore' },
-    piccadilly: { outbound: 'Cockfosters', inbound: 'Heathrow' },
-    district: { outbound: 'Upminster', inbound: 'Wimbledon' },
-    circle: { outbound: 'Hammersmith', inbound: 'Edgware Rd' },
-    bakerloo: { outbound: 'Harrow & W.', inbound: 'Elephant & C.' },
-    metropolitan: { outbound: 'Amersham', inbound: 'Aldgate' },
-    'hammersmith-city': { outbound: 'Barking', inbound: 'Hammersmith' },
-    'waterloo-city': { outbound: 'Bank', inbound: 'Waterloo' },
-    elizabeth: { outbound: 'Shenfield', inbound: 'Reading' },
-    overground: { outbound: 'Stratford', inbound: 'Clapham Jct' },
-    dlr: { outbound: 'Stratford', inbound: 'Lewisham' },
-    weaver: { outbound: 'Enfield Town', inbound: 'Liverpool St' },
-    mildmay: { outbound: 'Stratford', inbound: 'Richmond' },
-    windrush: { outbound: 'Highbury', inbound: 'Crystal Palace' },
-    suffragette: { outbound: 'Barking Riv.', inbound: 'Gospel Oak' },
-    lioness: { outbound: 'Watford Jct', inbound: 'Euston' },
-    liberty: { outbound: 'Upminster', inbound: 'Romford' },
-  };
-
-  const getDailyLineSchedule = (lineId: string, stId: string, stCleanName: string) => {
+  const getNightTubeBadge = (lineId: string): { label: string; active: boolean } | null => {
     const normLine = lineId.toLowerCase();
-    const termInfo = LINE_TERMINALS_MAP[normLine] || { outbound: 'Terminus', inbound: 'Terminus' };
-
-    let hash = 0;
-    const combinedKey = `${stId}-${normLine}`;
-    for (let i = 0; i < combinedKey.length; i++) {
-      hash = (hash * 31 + combinedKey.charCodeAt(i)) % 1000;
-    }
-    const seed = Math.abs(hash);
-
+    if (!NIGHT_TUBE_LINES.has(normLine)) return null;
     const now = new Date();
     const day = now.getDay(); // 0 = Sun, 5 = Fri, 6 = Sat
     const hours = now.getHours();
-    const isNightTubeLine = NIGHT_TUBE_LINES.has(normLine);
-
-    // Context-aware Night Tube status
-    let nightBadge: { label: string; active: boolean } | null = null;
-    if (isNightTubeLine) {
-      if ((day === 6 || day === 0) && hours >= 0 && hours < 5) {
-        nightBadge = { label: 'Running All Night', active: true };
-      } else if ((day === 5 || day === 6) && hours >= 5) {
-        nightBadge = { label: 'Night Tube Tonight', active: false };
-      }
+    if ((day === 6 || day === 0) && hours >= 0 && hours < 5) {
+      return { label: 'Running All Night', active: true };
     }
-
-    let firstTimeStr = '';
-    let lastTimeStr = '';
-
-    if (day === 0) {
-      // Sunday schedule
-      const firstMin = 45 + (seed % 15);
-      firstTimeStr = `6:${String(firstMin).padStart(2, '0')}am`;
-      const lastMin = 30 + (seed % 25);
-      lastTimeStr = nightBadge?.active ? '24hr' : `11:${String(lastMin).padStart(2, '0')}pm`;
-    } else {
-      // Monday - Saturday schedule
-      const firstMin = 18 + (seed % 18);
-      firstTimeStr = `5:${String(firstMin).padStart(2, '0')}am`;
-      if (nightBadge) {
-        lastTimeStr = 'All Night';
-      } else {
-        const lastMin = 20 + (seed % 24);
-        lastTimeStr = `12:${String(lastMin).padStart(2, '0')}am`;
-      }
+    if ((day === 5 || day === 6) && hours >= 5) {
+      return { label: 'Night Tube Tonight', active: false };
     }
-
-    const lowerStation = stCleanName.toLowerCase();
-    let firstTerm = termInfo.outbound;
-    let lastTerm = termInfo.inbound;
-
-    if (lowerStation.includes(termInfo.outbound.toLowerCase())) {
-      firstTerm = termInfo.inbound;
-      lastTerm = termInfo.inbound;
-    } else if (lowerStation.includes(termInfo.inbound.toLowerCase())) {
-      firstTerm = termInfo.outbound;
-      lastTerm = termInfo.outbound;
-    }
-
-    return {
-      firstTerminal: firstTerm,
-      lastTerminal: lastTerm,
-      firstTime: firstTimeStr,
-      lastTime: lastTimeStr,
-      nightBadge,
-    };
+    return null;
   };
 
   const renderLineSection = (group: LineGroup, idx: number) => {
     const sliced = group.departures.slice(0, 3);
-    const schedule = getDailyLineSchedule(group.lineId, stationId, cleanName);
+    const nightBadge = getNightTubeBadge(group.lineId);
+    const matchedFirstTrain =
+      firstTrainData?.firstTrain &&
+      (!firstTrainData.lineId || firstTrainData.lineId === group.lineId.toLowerCase())
+        ? firstTrainData.firstTrain
+        : null;
 
     return (
       <View
@@ -393,10 +373,10 @@ export default function StationDetailScreen({
               />
               <Text style={s.lineHeaderName}>{group.lineName.toUpperCase()}</Text>
             </View>
-            {schedule.nightBadge ? (
+            {nightBadge ? (
               <View style={s.nightTubeCapsule}>
                 <Text style={s.nightTubeMoon}>🌙</Text>
-                <Text style={s.nightTubeCapsuleText}>{schedule.nightBadge.label}</Text>
+                <Text style={s.nightTubeCapsuleText}>{nightBadge.label}</Text>
               </View>
             ) : null}
           </View>
@@ -406,22 +386,18 @@ export default function StationDetailScreen({
 
           {sliced.map((dep, arrIdx) => renderArrival(dep, arrIdx))}
 
-          {/* Internal divider between arrivals and footer */}
-          <View style={s.hairline} />
-
-          {/* First / Last scheduled daily train footer */}
-          <View style={s.footerRow}>
-            <View style={s.footerItemLeft}>
-              <Text style={s.footerText} numberOfLines={1} ellipsizeMode="tail">
-                First → {schedule.firstTerminal} · {schedule.firstTime}
-              </Text>
-            </View>
-            <View style={s.footerItemRight}>
-              <Text style={[s.footerText, s.footerTextRight]} numberOfLines={1} ellipsizeMode="tail">
-                Last → {schedule.lastTerminal} · {schedule.lastTime}
-              </Text>
-            </View>
-          </View>
+          {matchedFirstTrain && pairedDestName ? (
+            <>
+              <View style={s.hairline} />
+              <View style={s.footerRow}>
+                <View style={s.footerItemLeft}>
+                  <Text style={s.footerText} numberOfLines={1} ellipsizeMode="tail">
+                    First train → {pairedDestName} · {matchedFirstTrain}
+                  </Text>
+                </View>
+              </View>
+            </>
+          ) : null}
         </View>
       </View>
     );
@@ -522,9 +498,16 @@ export default function StationDetailScreen({
           <Text style={s.loadingText}>Fetching departures…</Text>
         </View>
       ) : filteredGroups.pinned.length === 0 && filteredGroups.unpinned.length === 0 ? (
-        <Text style={s.emptyText} testID="screen-empty">
-          No trains right now
-        </Text>
+        <View style={s.emptyContainer}>
+          <Text style={s.emptyText} testID="screen-empty">
+            No trains right now
+          </Text>
+          {firstTrainData?.firstTrain && pairedDestName ? (
+            <Text style={s.firstTrainText} testID="screen-first-train">
+              {`First train → ${pairedDestName} · ${firstTrainData.firstTrain}`}
+            </Text>
+          ) : null}
+        </View>
       ) : (
         <ScrollView
           style={s.scrollBody}
@@ -869,12 +852,22 @@ const s = StyleSheet.create({
     fontSize: 12,
     color: 'rgba(255, 255, 255, 0.60)',
   },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 14,
+    marginTop: 40,
+    gap: 6,
+  },
   emptyText: {
     fontFamily: 'SpaceGrotesk_400Regular',
     fontSize: 13,
     color: 'rgba(255, 255, 255, 0.60)',
     textAlign: 'center',
-    paddingVertical: 14,
-    marginTop: 40,
+  },
+  firstTrainText: {
+    fontFamily: 'SpaceGrotesk_500Medium',
+    fontSize: 12,
+    color: 'rgba(255, 255, 255, 0.80)',
+    textAlign: 'center',
   },
 });

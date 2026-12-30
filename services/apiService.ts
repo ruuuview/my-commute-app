@@ -281,3 +281,42 @@ export async function fetchNormalizedStationArrivals(
     departures,
   };
 }
+
+export interface FirstTrainResponse {
+  stationId: string;
+  destinationId: string;
+  lineId: string | null;
+  firstTrain: string | null;
+  departureDateTime: string | null;
+  date: string;
+  source: string;
+}
+
+/**
+ * Fetches the real morning first-train time from TfL Journey Planner via our backend
+ * (factors in bank holidays and planned engineering closures). Fail-closed: returns null on error.
+ */
+export async function fetchFirstTrain(
+  stationId: string,
+  destinationId: string,
+  lineId?: string,
+): Promise<FirstTrainResponse | null> {
+  if (!stationId || !destinationId || stationId === destinationId) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const query = new URLSearchParams({ to: destinationId });
+    if (lineId) query.set('line', lineId);
+    const res = await fetch(
+      `${APP_CONFIG.BACKEND_URL}/api/stations/${encodeURIComponent(stationId)}/first-train?${query.toString()}`,
+      { signal: controller.signal },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as FirstTrainResponse;
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}

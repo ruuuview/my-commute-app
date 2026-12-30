@@ -172,7 +172,7 @@ function deriveCandidateEndpoints(
 
   const push = (raw: string | undefined | null) => {
     if (!raw) return;
-    const clean = raw.replace(/\s*Underground Station$/i, '').trim();
+    const clean = cleanDisplayStationName(raw).trim();
     if (!clean) return;
     const key = clean.toLowerCase();
     if (seen.has(key)) return;
@@ -383,6 +383,17 @@ export async function maybeFireDirectionNotification(
   lineId: string,
   cache: Tier2Cache | null
 ): Promise<boolean> {
+  // Respect 3-mode alert delivery contract: only 'loud' fires a visible banner.
+  // 'shush' keeps updates on Live Activities only; 'off' suppresses all output.
+  const deliveryMode =
+    useUserPreferencesStore.getState().shushPreferences?.alertDeliveryMode || 'shush';
+  if (deliveryMode !== 'loud') {
+    console.log(
+      `[DIRECTION_NOTIF] Delivery mode is '${deliveryMode}' — suppressing direction banner.`
+    );
+    return false;
+  }
+
   // 0. True termini: never ask. One direction, no choice.
   const stationName = stationDisplayName(stationId);
   if (isTerminus(stationId, stationName)) {

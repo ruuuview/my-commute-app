@@ -558,14 +558,40 @@ export class SessionManager {
     if (firedDirection) unsubDirection?.();
 
     let wasNoSignal = false;
+    let startedLiveActivity = false;
+    let startingLiveActivity = false;
     const unsubLiveActivity = onTier2CachePopulated((cache) => {
       if (cache.stationId !== stationId) return;
-      LiveActivityService.update(stationId, lineId).catch((e) =>
-        console.error('[SessionManager] Live Activity update from cache failed:', e)
-      );
+      const currentMode = useUserPreferencesStore.getState().shushPreferences?.alertDeliveryMode || 'shush';
+      if (currentMode !== 'off') {
+        void (async () => {
+          try {
+            if (!startedLiveActivity && !startingLiveActivity && this.getSessionState() === 'active') {
+              const active = await LiveActivityService.isActive();
+              if (!active && !startedLiveActivity && !startingLiveActivity && this.getSessionState() === 'active') {
+                startingLiveActivity = true;
+                try {
+                  const id = await LiveActivityService.start(stationId, lineId, 'geofence');
+                  if (id) {
+                    startedLiveActivity = true;
+                    return;
+                  }
+                } finally {
+                  startingLiveActivity = false;
+                }
+              } else if (active) {
+                startedLiveActivity = true;
+              }
+            }
+            await LiveActivityService.update(stationId, lineId);
+          } catch (e) {
+            console.error('[SessionManager] Live Activity update from cache failed:', e);
+          }
+        })();
+      }
       if (wasNoSignal) {
         wasNoSignal = false;
-        if (deliveryMode === 'loud') {
+        if (currentMode === 'loud') {
           const hero = (cache.platforms || [])[0];
           const dest = hero?.destinationName || tflCapitalise(lineId);
           const mins = Math.max(0, Math.round((hero?.timeToStation || 0) / 60));

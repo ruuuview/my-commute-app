@@ -36,8 +36,13 @@ public struct ToggleShushModeIntent: SetValueIntent {
 
   public func perform() async throws -> some IntentResult {
     if let userDefaults = UserDefaults(suiteName: "group.com.mycommute.app") {
+      let current = userDefaults.string(forKey: "alertDeliveryMode") ?? "shush"
+      if !value && current == "off" {
+        return .result()
+      }
       let next = value ? "shush" : "loud"
       userDefaults.set(next, forKey: "alertDeliveryMode")
+      userDefaults.synchronize()
     }
     return .result()
   }

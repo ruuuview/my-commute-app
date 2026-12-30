@@ -82,16 +82,21 @@ TaskManager.defineTask(GEOFENCING_TASK, async ({ data, error }: any) => {
                          eventType === Location.GeofencingEventType.Exit ? 'exit' : null;
 
     if (currentEvent && lastEvent !== currentEvent) {
-      backgroundStorage.set(lastEventKey, currentEvent);
-
       const state = useUserPreferencesStore.getState();
+      const deliveryMode = state.shushPreferences?.alertDeliveryMode || 'shush';
       const pinnedStations = state.pinnedStations || [];
       const targetStation = pinnedStations.find(s => s.id === stationId);
       const stationRole = targetStation ? targetStation.role : 'other';
 
       if (eventType === Location.GeofencingEventType.Enter) {
+        if (deliveryMode === 'off') {
+          console.log(`🔕 Geofencing enter skipped for ${stationName}: deliveryMode is OFF.`);
+          return;
+        }
+        backgroundStorage.set(lastEventKey, currentEvent);
         await SessionManager.handleGeofenceEnter(stationId, stationRole, stationName);
       } else if (eventType === Location.GeofencingEventType.Exit) {
+        backgroundStorage.set(lastEventKey, currentEvent);
         await SessionManager.handleGeofenceExit(stationId, stationName);
       }
     }

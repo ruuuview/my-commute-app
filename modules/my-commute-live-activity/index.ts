@@ -23,6 +23,9 @@ const mockFallbackModule = {
   activityAuthorizationInfo: async () => ({ supported: false, enabled: false }),
   getManualShushDate: async () => null,
   setManualShushDate: async () => {},
+  getAlertDeliveryMode: async (): Promise<'loud' | 'shush' | 'off' | null> => null,
+  setAlertDeliveryMode: async (_mode: 'loud' | 'shush' | 'off') => {},
+  getSelectedTrainEndpoint: async (): Promise<string | null> => null,
   registerNotificationCategories: async () => {},
   syncDeviceCredentials: async (_apiUrl: string, _userId: string, _apiKey: string) => {},
   getPushToStartToken: async () => null,
@@ -120,6 +123,11 @@ export interface MyCommuteLiveActivity {
   /** Shared App Group manual-shush key. Unix seconds, or null when unshushed. */
   getManualShushDate(): Promise<number | null>;
   setManualShushDate(epochSeconds: number | null): Promise<void>;
+  /** Shared App Group alertDeliveryMode ('loud' | 'shush' | 'off') synced with Control Center. */
+  getAlertDeliveryMode(): Promise<'loud' | 'shush' | 'off' | null>;
+  setAlertDeliveryMode(mode: 'loud' | 'shush' | 'off'): Promise<void>;
+  /** Endpoint tapped in the Lock Screen Live Activity via SwitchEndpointIntent. */
+  getSelectedTrainEndpoint(): Promise<string | null>;
   /** Registers native UNNotificationCategory with UNNotificationActionIcon for REROUTE_ONLY. */
   registerNotificationCategories(): Promise<void>;
   /** Persists device identity into App Group UserDefaults for pre-RN Shush token uploads. */

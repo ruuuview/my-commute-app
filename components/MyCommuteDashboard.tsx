@@ -151,6 +151,7 @@ export const REROUTE_LINE_BRANCHES: Record<string, string[]> = {
     'Edgware branch',
     'High Barnet branch',
     'Mill Hill East branch',
+    'Morden branch',
     'Battersea Power Station branch',
   ],
   piccadilly: ['Heathrow branch', 'Uxbridge branch'],
@@ -160,6 +161,7 @@ export const REROUTE_LINE_BRANCHES: Record<string, string[]> = {
     'Richmond branch',
     'Ealing Broadway branch',
     'Edgware Road branch',
+    'Kensington (Olympia) branch',
   ],
   metropolitan: [
     'Amersham branch',
@@ -1173,7 +1175,6 @@ function RerouteContainer({ rerouteLine, selectedStations, initialSection = 'ove
 
   const branches = REROUTE_LINE_BRANCHES[rerouteLine.id] || [];
   const defaultTerminus = branches[0] || rerouteLine.name;
-  const otherTerminus = branches[1] || '';
 
   const engineBranch =
     result.branch && !('possibleBranches' in result.branch)
@@ -1218,15 +1219,24 @@ function RerouteContainer({ rerouteLine, selectedStations, initialSection = 'ove
   const resolvedSource = engineBranch ? result.source : 'manual';
   const resolvedConfidence = engineBranch ? result.confidence : 'low';
 
-  const reasonText = rerouteLine.reason || rerouteLine.status || '';
-  const lineWide = isLineWideDisruption(reasonText, rerouteLine.status);
+  const isCleared =
+    Boolean(rerouteLine.status?.toLowerCase().includes('good service')) ||
+    rerouteLine.status_severity === 10;
+  const isGoodLine =
+    isCleared ||
+    getDashboardSeverity(rerouteLine.status, rerouteLine.status_severity) === 'good';
 
-  const hasMentionedBranch = branches.some((branch: string) =>
-    isBranchMentioned(branch, reasonText)
-  );
+  const reasonText = rerouteLine.reason || rerouteLine.status || '';
+  const lineWide = !isGoodLine && isLineWideDisruption(reasonText, rerouteLine.status);
+
+  const hasMentionedBranch =
+    !isGoodLine &&
+    branches.some((branch: string) => isBranchMentioned(branch, reasonText));
 
   const branchStatuses = branches.reduce((acc: Record<string, 'affected' | 'unaffected'>, branch: string) => {
-    if (lineWide) {
+    if (isGoodLine) {
+      acc[branch] = 'unaffected';
+    } else if (lineWide) {
       acc[branch] = 'affected';
     } else {
       const isMentioned = isBranchMentioned(branch, reasonText);
@@ -1238,6 +1248,9 @@ function RerouteContainer({ rerouteLine, selectedStations, initialSection = 'ove
     return acc;
   }, {} as Record<string, 'affected' | 'unaffected'>);
 
+  const otherTerminus =
+    branches.find((b) => b !== resolvedTerminus && branchStatuses[b] === 'affected') || '';
+
   const resolution = resolveRerouteMode({
     stationId,
     confirmedTerminus: resolvedTerminus,
@@ -1247,11 +1260,6 @@ function RerouteContainer({ rerouteLine, selectedStations, initialSection = 'ove
     fallbackReason: rerouteLine.reason || rerouteLine.status,
   });
   const links = buildRerouteLinks(resolvedTerminus);
-
-  const isCleared =
-    Boolean(rerouteLine.status?.toLowerCase().includes('good service')) ||
-    rerouteLine.status_severity === 10 ||
-    rerouteLine.status_severity === 1;
 
   return (
     <RerouteScreen

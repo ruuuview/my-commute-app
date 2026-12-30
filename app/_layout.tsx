@@ -6,7 +6,11 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import * as SplashScreen from 'expo-splash-screen';
 import Animated, { useSharedValue, useAnimatedStyle, withTiming, Easing } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
-import { useUserPreferencesStore, UserPreferencesState } from '../store/userPreferencesStore';
+import {
+  useUserPreferencesStore,
+  UserPreferencesState,
+  deriveWatchedLineIds,
+} from '../store/userPreferencesStore';
 import { useOnboardingStore } from '../store/onboardingStore';
 import { runMigrations } from '../utils/runMigrations';
 import {
@@ -279,23 +283,25 @@ export default function RootLayout() {
     }
   }, [_hasHydrated, selectedLines]);
 
-  // Synchronize push token and lines preferences with Railway backend
+  // Synchronize push token and lines preferences with backend (selectedLines ∪ pinnedStations[].lines)
   useEffect(() => {
     if (_hasHydrated) {
-      void syncPushTokenWithBackend(selectedLines).catch(() => {
+      const watchedLines = deriveWatchedLineIds({ selectedLines, pinnedStations });
+      void syncPushTokenWithBackend(watchedLines).catch(() => {
         console.warn('Failed to synchronize push token');
       });
     }
-  }, [_hasHydrated, selectedLines]);
+  }, [_hasHydrated, selectedLines, pinnedStations]);
 
   // Synchronize watched lines directly to POST /api/profile (Poka-Yoke Invariant, zero banner permission dependency)
   useEffect(() => {
     if (_hasHydrated) {
-      void syncWatchedLinesToProfile(selectedLines).catch(() => {
+      const watchedLines = deriveWatchedLineIds({ selectedLines, pinnedStations });
+      void syncWatchedLinesToProfile(watchedLines).catch(() => {
         console.warn('Failed to synchronize watched lines to profile');
       });
     }
-  }, [_hasHydrated, selectedLines]);
+  }, [_hasHydrated, selectedLines, pinnedStations]);
 
   // Track active background-to-foreground transitions to increment sessionCount
   useEffect(() => {
@@ -311,6 +317,23 @@ export default function RootLayout() {
         void SessionManager.checkSessionStatus().catch(() => {
           console.warn('Failed to check session status');
         });
+        // Pull iOS 18 Control Center Shush Mode toggle changes into app + backend state.
+        if (Platform.OS === 'ios' && typeof MyCommuteLiveActivityModule?.getAlertDeliveryMode === 'function') {
+          void MyCommuteLiveActivityModule.getAlertDeliveryMode()
+            .then((nativeMode) => {
+              if (nativeMode === 'loud' || nativeMode === 'shush' || nativeMode === 'off') {
+                const store = useUserPreferencesStore.getState();
+                const current = store.shushPreferences?.alertDeliveryMode || 'shush';
+                if (nativeMode !== current) {
+                  store.setAlertDeliveryMode(nativeMode);
+                  const watched = deriveWatchedLineIds(store);
+                  void syncPushTokenWithBackend(watched).catch(() => {});
+                  void syncWatchedLinesToProfile(watched).catch(() => {});
+                }
+              }
+            })
+            .catch(() => {});
+        }
 
         // True app open from background (if backgrounded for > 60 seconds to prevent notification check noise)
         if (hasIncrementedSession.current && lastBackgroundTime > 0 && Date.now() - lastBackgroundTime > 60000) {
@@ -340,7 +363,38 @@ export default function RootLayout() {
   // Poka-yoke: an unrecognized or missing line degrades to the overview, never a guess.
   useEffect(() => {
     const handleWidgetUrl = (url: string | null) => {
-      if (!url || !url.startsWith('mycommute://reroute')) return;
+      if (!url) return;
+      if (url.startsWith('mycommute://station-detail')) {
+        let stationId = '';
+        let stationName = '';
+        try {
+          const query = url.split('?')[1];
+          const params = new URLSearchParams(query ?? '');
+          stationId = params.get('stationId') ?? '';
+          stationName = params.get('stationName') ?? '';
+        } catch {
+          stationId = '';
+          stationName = '';
+        }
+        const timer = setTimeout(() => {
+          if (stationId) {
+            const pinned = useUserPreferencesStore
+              .getState()
+              .pinnedStations.find((s) => s.id === stationId);
+            router.push({
+              pathname: '/station-detail',
+              params: {
+                stationId,
+                stationName: stationName || pinned?.name || stationId,
+              },
+            });
+          } else {
+            navigateToIntent(router, { action: 'overview' });
+          }
+        }, 150);
+        return () => clearTimeout(timer);
+      }
+      if (!url.startsWith('mycommute://reroute')) return;
       let data: Record<string, string> | null = null;
       try {
         const query = url.split('?')[1];

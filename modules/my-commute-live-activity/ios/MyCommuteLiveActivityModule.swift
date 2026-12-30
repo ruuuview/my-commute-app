@@ -575,6 +575,28 @@ public class MyCommuteLiveActivityModule: Module {
       userDefaults.synchronize()
     }
 
+    AsyncFunction("getAlertDeliveryMode") { () -> String? in
+      guard let userDefaults = UserDefaults(suiteName: self.appGroupId) else { return nil }
+      guard let mode = userDefaults.string(forKey: "alertDeliveryMode") else { return nil }
+      return (mode == "loud" || mode == "shush" || mode == "off") ? mode : nil
+    }
+
+    AsyncFunction("setAlertDeliveryMode") { (mode: String) -> Void in
+      guard mode == "loud" || mode == "shush" || mode == "off" else { return }
+      guard let userDefaults = UserDefaults(suiteName: self.appGroupId) else { return }
+      userDefaults.set(mode, forKey: "alertDeliveryMode")
+      userDefaults.synchronize()
+      if #available(iOS 18.0, *) {
+        ControlCenter.shared.reloadControls(ofKind: "com.mycommute.app.shush-toggle")
+      }
+    }
+
+    AsyncFunction("getSelectedTrainEndpoint") { () -> String? in
+      guard let userDefaults = UserDefaults(suiteName: self.appGroupId) else { return nil }
+      guard let endpoint = userDefaults.string(forKey: "selectedTrainEndpoint"), !endpoint.isEmpty else { return nil }
+      return endpoint
+    }
+
     AsyncFunction("hasDynamicIsland") { () -> Bool in
       // Dynamic Island is present on iPhone 14 Pro, 14 Pro Max, and all iPhone 15 & 16 series
       if #available(iOS 16.0, *) {
@@ -1078,6 +1100,31 @@ public class MyCommuteLiveActivityModule: Module {
     let sessionStartTime = payload["sessionStartTime"] as? Int ?? 0
     let currentStationName = payload["currentStationName"] as? String
     let destinationStationName = payload["destinationStationName"] as? String
+    let availableLines = payload["availableLines"] as? [String]
+    let availableLineNames = payload["availableLineNames"] as? [String]
+    let nextStationName = payload["nextStationName"] as? String
+    let nextStationEtaMinutes = payload["nextStationEtaMinutes"] as? Int
+    let nextStationEtaTimestamp = payload["nextStationEtaTimestamp"] as? Int
+    let isStaleEta = payload["isStaleEta"] as? Bool
+
+    var approachingEndpoints: [ApproachingEndpoint] = []
+    if let rawEndpoints = payload["approachingEndpoints"] as? [[String: Any]] {
+      for item in rawEndpoints.prefix(4) {
+        let dest = item["destinationName"] as? String ?? ""
+        if dest.isEmpty { continue }
+        approachingEndpoints.append(
+          ApproachingEndpoint(
+            destinationName: dest,
+            branchText: item["branchText"] as? String,
+            minutesToArrival: item["minutesToArrival"] as? Int ?? 0,
+            previousStationName: item["previousStationName"] as? String,
+            remainingStationSequence: item["remainingStationSequence"] as? [String],
+            stopsAway: item["stopsAway"] as? Int ?? 1,
+            etaTimestamp: item["etaTimestamp"] as? Int ?? 0
+          )
+        )
+      }
+    }
 
     var arrivals: [Arrival] = []
     if let raw = payload["arrivals"] as? [[String: Any]] {
@@ -1124,7 +1171,14 @@ public class MyCommuteLiveActivityModule: Module {
       branchName: branchName,
       sessionStartTime: sessionStartTime,
       currentStationName: currentStationName,
-      destinationStationName: destinationStationName
+      destinationStationName: destinationStationName,
+      availableLines: availableLines,
+      availableLineNames: availableLineNames,
+      approachingEndpoints: approachingEndpoints.isEmpty ? nil : approachingEndpoints,
+      nextStationName: nextStationName,
+      nextStationEtaMinutes: nextStationEtaMinutes,
+      nextStationEtaTimestamp: nextStationEtaTimestamp,
+      isStaleEta: isStaleEta
     )
   }
 

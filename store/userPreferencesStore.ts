@@ -26,7 +26,7 @@ const hydrationReadyCbs: (() => void)[] = [];
 // ∪ (lines of every pinned station). Whenever that derived set can change
 // (line toggled, station pinned/unpinned/reordered) we re-register the push
 // token with the normalized line ids so the backend watch list never drifts.
-function deriveWatchedLineIds(state: {
+export function deriveWatchedLineIds(state: {
   selectedLines?: string[];
   pinnedStations?: { lines?: string[] }[];
 }): string[] {
@@ -702,7 +702,18 @@ export const useUserPreferencesStore = create<UserPreferencesState>()(
       setAlertHoursMode: (mode: 'custom' | '24h') => set({ alertHoursMode: mode }),
       setAlertHours: (start: string, end: string) => set({ alertWindowStart: start, alertWindowEnd: end }),
       setSevereBypassAlertHours: (bypass: boolean) => set({ severeBypassAlertHours: bypass }),
-      setAlertDeliveryMode: (mode) => set((state) => ({ shushPreferences: { ...state.shushPreferences, alertDeliveryMode: mode } })),
+      setAlertDeliveryMode: (mode) => {
+        set((state) => ({ shushPreferences: { ...state.shushPreferences, alertDeliveryMode: mode } }));
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const mod = require('../modules/my-commute-live-activity').default;
+          if (typeof mod?.setAlertDeliveryMode === 'function') {
+            void mod.setAlertDeliveryMode(mode).catch(() => {});
+          }
+        } catch {
+          // Non-fatal in pure unit tests without native bridge.
+        }
+      },
       setShushActivation: (activation) => set((state) => ({ shushPreferences: { ...state.shushPreferences, shushActivation: activation } })),
       setShushSchedule: (schedule) => set((state) => ({ shushPreferences: { ...state.shushPreferences, shushSchedule: schedule } })),
       setTimeSensitiveGranted: (granted) =>

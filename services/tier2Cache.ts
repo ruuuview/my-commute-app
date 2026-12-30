@@ -57,6 +57,7 @@ export interface Tier2Disruption {
 }
 
 export interface Tier2PlatformArrival {
+  lineId?: string;
   platformName: string;
   destinationName: string;
   expectedArrival: string; // ISO timestamp
@@ -398,6 +399,7 @@ function flattenArrivals(responses: any[]): Tier2PlatformArrival[] {
         extractViaText(dep.towards, dep.platform || dep.platformName);
 
       out.push({
+        lineId: dep.lineId || dep.line_id || dep.line || undefined,
         platformName: dep.platform || dep.platformName || '',
         destinationName: (dep.destination || dep.destinationName || '').replace(' Underground Station', ''),
         expectedArrival,

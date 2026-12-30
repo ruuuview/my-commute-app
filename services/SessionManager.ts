@@ -676,6 +676,16 @@ export class SessionManager {
     const state = useUserPreferencesStore.getState();
     const deliveryMode = state.shushPreferences?.alertDeliveryMode || 'shush';
 
+    if (currentState === 'idle') {
+      const handle = activeCacheSubs.get(stationId);
+      if (handle) {
+        try { handle.unsubDirection?.(); } catch {}
+        try { handle.unsubLiveActivity?.(); } catch {}
+        if (handle.timer != null) clearTimeout(handle.timer);
+        activeCacheSubs.delete(stationId);
+      }
+    }
+
     if (currentState === 'active') {
       const originId = this.getCommuteOriginId();
       const exitLineId = this.getCommuteLineId();
@@ -845,6 +855,7 @@ export class SessionManager {
   }
 
   static async checkSessionStatus() {
+    await this.flushPendingSessions().catch(() => {});
     const state = this.getSessionState();
     if (state === 'closing') {
       const expiresStr = backgroundStorage.getString('dwell_timer_expires');
@@ -867,7 +878,7 @@ export class SessionManager {
     }
   }
 
-  private static async postSessionToBackend(payload: {
+  private static enqueuePendingSession(payload: {
     lineId: string;
     entryStation: string;
     exitStation?: string;
@@ -875,6 +886,43 @@ export class SessionManager {
     exitTime: string;
     corridorWitness?: string;
   }) {
+    try {
+      const raw = backgroundStorage.getString('pending_sessions_queue');
+      const queue = raw ? JSON.parse(raw) : [];
+      const list = Array.isArray(queue) ? queue : [];
+      list.push(payload);
+      backgroundStorage.set('pending_sessions_queue', JSON.stringify(list.slice(-20)));
+    } catch {
+      // Storage full/corrupt must never throw during closeSession.
+    }
+  }
+
+  static async flushPendingSessions(): Promise<number> {
+    try {
+      const raw = backgroundStorage.getString('pending_sessions_queue');
+      if (!raw) return 0;
+      const queue = JSON.parse(raw);
+      if (!Array.isArray(queue) || queue.length === 0) return 0;
+      backgroundStorage.remove('pending_sessions_queue');
+      let flushed = 0;
+      for (const item of queue) {
+        const ok = await this.postSessionToBackend(item);
+        if (ok) flushed += 1;
+      }
+      return flushed;
+    } catch {
+      return 0;
+    }
+  }
+
+  private static async postSessionToBackend(payload: {
+    lineId: string;
+    entryStation: string;
+    exitStation?: string;
+    entryTime: string;
+    exitTime: string;
+    corridorWitness?: string;
+  }): Promise<boolean> {
     try {
       const { userId, apiKey } = await ensureDeviceIdentity();
       const response = await fetch(`${APP_CONFIG.BACKEND_API_URL}/api/sessions`, {
@@ -900,7 +948,10 @@ export class SessionManager {
       if (!response.ok) {
         const text = await response.text().catch(() => 'no body');
         console.error(`[SessionManager] Backend POST /api/sessions returned ${response.status}: ${text}`);
-        return;
+        if (response.status >= 500 || response.status === 429) {
+          this.enqueuePendingSession(payload);
+        }
+        return false;
       }
 
       const result = await response.json();
@@ -908,8 +959,11 @@ export class SessionManager {
         `[SessionManager] Session ${result.sessionId} created — ` +
         `${result.claimsCreated ?? 0} claims, ${result.notificationsSent ?? 0} notifications`
       );
+      return true;
     } catch (err) {
       console.error('[SessionManager] Failed to POST session to backend:', err);
+      this.enqueuePendingSession(payload);
+      return false;
     }
   }
 }

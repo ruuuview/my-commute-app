@@ -499,8 +499,16 @@ public struct DeliveryTrackView: View {
   }
 
   private var activeEndpoint: ApproachingEndpoint {
-    if let first = state.approachingEndpoints?.first {
-      return first
+    if let endpoints = state.approachingEndpoints, !endpoints.isEmpty {
+      if let selected = state.selectedEndpoint?.lowercased(), !selected.isEmpty {
+        if let matched = endpoints.first(where: { ep in
+          let label = "\(ep.destinationName)\(branchSuffix(ep.branchText))".lowercased()
+          return label == selected || selected.contains(ep.destinationName.lowercased())
+        }) {
+          return matched
+        }
+      }
+      return endpoints[0]
     }
     return ApproachingEndpoint(
       destinationName: state.destinationStationName ?? state.selectedEndpoint ?? "Destination",
@@ -513,12 +521,97 @@ public struct DeliveryTrackView: View {
     )
   }
 
+  private var stationDetailURL: URL {
+    let sid = attributes.originStation.isEmpty ? (attributes.stationId ?? "") : attributes.originStation
+    let sname = state.currentStationName ?? sid
+    if !sid.isEmpty {
+      let encId = sid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sid
+      let encName = sname.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sname
+      if let url = URL(string: "mycommute://station-detail?stationId=\(encId)&stationName=\(encName)") {
+        return url
+      }
+    }
+    return URL(string: "mycommute://")!
+  }
+
+  @ViewBuilder
+  private func endpointChipsRow(endpoints: [ApproachingEndpoint], overflowCount: Int) -> some View {
+    let activeLabel = "\(activeEndpoint.destinationName)\(branchSuffix(activeEndpoint.branchText))"
+    let firstRow = Array(endpoints.prefix(2))
+    let secondRow = Array(endpoints.dropFirst(2).prefix(2))
+
+    VStack(spacing: 4) {
+      HStack(spacing: 6) {
+        ForEach(firstRow, id: \.self) { ep in
+          endpointChip(ep: ep, isSelected: "\(ep.destinationName)\(branchSuffix(ep.branchText))" == activeLabel)
+        }
+      }
+      if !secondRow.isEmpty || overflowCount > 0 {
+        HStack(spacing: 6) {
+          ForEach(secondRow, id: \.self) { ep in
+            endpointChip(ep: ep, isSelected: "\(ep.destinationName)\(branchSuffix(ep.branchText))" == activeLabel)
+          }
+          if overflowCount > 0 {
+            Link(destination: stationDetailURL) {
+              Text("+\(overflowCount) more")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundColor(.white.opacity(0.85))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity)
+                .background(Color.white.opacity(0.10), in: Capsule())
+                .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.5))
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func endpointChip(ep: ApproachingEndpoint, isSelected: Bool) -> some View {
+    let label = "\(ep.destinationName)\(branchSuffix(ep.branchText))"
+    let eta = ep.minutesToArrival <= 0 ? "Due" : "\(ep.minutesToArrival)m"
+    let chipContent = HStack(spacing: 4) {
+      Text(label)
+        .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+        .foregroundColor(.white)
+        .lineLimit(1)
+        .truncationMode(.tail)
+      Text(eta)
+        .font(.system(size: 10, weight: .bold))
+        .foregroundColor(isSelected ? accentColor : .white.opacity(0.8))
+        .fixedSize(horizontal: true, vertical: false)
+    }
+    .padding(.horizontal, 8)
+    .padding(.vertical, 4)
+    .frame(maxWidth: .infinity)
+    .background(Color.white.opacity(isSelected ? 0.22 : 0.10), in: Capsule())
+    .overlay(
+      Capsule()
+        .stroke(isSelected ? accentColor.opacity(0.75) : Color.white.opacity(0.18), lineWidth: 0.6)
+    )
+
+    if #available(iOS 17.0, *) {
+      Button(intent: SwitchEndpointIntent(endpointName: label, lineId: lineId)) {
+        chipContent
+      }
+      .buttonStyle(.plain)
+    } else {
+      chipContent
+    }
+  }
+
   private var approachingView: some View {
     let ep = activeEndpoint
     let mins = ep.minutesToArrival
     let etaCountdown = mins <= 0 ? "Due" : "\(mins) mins"
+    let endpoints = state.approachingEndpoints ?? []
+    let totalEndpoints = max(endpoints.count, state.availableEndpoints?.count ?? 0)
+    let overflowCount = totalEndpoints > 4 ? max(0, totalEndpoints - endpoints.count) : 0
 
-    return VStack(alignment: .leading, spacing: 8) {
+    return VStack(alignment: .leading, spacing: 6) {
       // Row 1: Destination on left, non-truncating ETA countdown on right (Guaranteed-fit)
       HStack(alignment: .firstTextBaseline) {
         Text("\(ep.destinationName)\(branchSuffix(ep.branchText))")
@@ -542,38 +635,44 @@ public struct DeliveryTrackView: View {
           .font(.system(size: 12, weight: .medium))
           .foregroundColor(.white.opacity(0.65))
         Spacer()
+        statusPill
       }
 
-      // Row 3: Multi-Node Corridor Delivery Track
-      corridorTrack(endpoint: ep)
+      // Row 3: Tappable endpoint chips (1–4 endpoints, or top 3 + "+X more" -> Station Detail)
+      if endpoints.count >= 2 {
+        endpointChipsRow(endpoints: endpoints, overflowCount: overflowCount)
+      } else {
+        // Single-endpoint fallback: show corridor track
+        corridorTrack(endpoint: ep)
+      }
 
-      // Row 4: Micro-Status (Stops count + Service Severity)
-      HStack {
-        if state.tunnelState == "held" {
-          HStack(spacing: 5) {
-            Circle()
-              .fill(Color(hex: 0xFF9500))
-              .frame(width: 6, height: 6)
-            Text("Holding in tunnel · Awaiting signal")
-              .font(.system(size: 11, weight: .semibold))
-              .foregroundColor(.white.opacity(0.85))
-          }
-        } else {
-          let stopsText: String = {
-            if ep.stopsAway <= 1 {
-              return "Arriving next"
-            } else {
-              return "\(ep.stopsAway) stops away"
+      // Row 4: Micro-Status (Stops count when track shown)
+      if endpoints.count < 2 {
+        HStack {
+          if state.tunnelState == "held" {
+            HStack(spacing: 5) {
+              Circle()
+                .fill(Color(hex: 0xFF9500))
+                .frame(width: 6, height: 6)
+              Text("Holding in tunnel · Awaiting signal")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundColor(.white.opacity(0.85))
             }
-          }()
-          Text(stopsText)
-            .font(.system(size: 12, weight: .medium))
-            .foregroundColor(.white.opacity(0.7))
+          } else {
+            let stopsText: String = {
+              if ep.stopsAway <= 1 {
+                return "Arriving next"
+              } else {
+                return "\(ep.stopsAway) stops away"
+              }
+            }()
+            Text(stopsText)
+              .font(.system(size: 12, weight: .medium))
+              .foregroundColor(.white.opacity(0.7))
+          }
+
+          Spacer()
         }
-
-        Spacer()
-
-        statusPill
       }
 
       // Detour Alternative (if service is disrupted/escalated)

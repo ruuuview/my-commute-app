@@ -151,11 +151,10 @@ export default function RerouteScreen({
     resolvedTerminus ||
     (branches && branches.length > 0 ? branches[0] : lineName);
 
-  const resolvedSuggestedRoute = getBranchSuggestedRoute(
-    lineId,
-    activeTerminus,
-    suggestedRoute
-  );
+  const resolvedSuggestedRoute =
+    !isCleared && mode !== 'empty'
+      ? getBranchSuggestedRoute(lineId, activeTerminus, suggestedRoute)
+      : undefined;
 
   const sheetMaxHeight = Math.min(
     screenHeight * 0.85,
@@ -209,9 +208,12 @@ export default function RerouteScreen({
     prevVisible.current = visible;
   }, [visible]);
 
-  const effectiveMode = internalBranch && branchStatuses
-    ? (branchStatuses[internalBranch] === 'affected' ? 'affected' : 'unaffected')
-    : mode;
+  const effectiveMode =
+    isCleared || mode === 'empty'
+      ? mode
+      : internalBranch && branchStatuses
+        ? (branchStatuses[internalBranch] === 'affected' ? 'affected' : 'unaffected')
+        : mode;
 
   const highlightTier: 'high' | 'medium' | 'none' = (() => {
     if (!resolvedTerminus || !resolvedSource) return 'none';

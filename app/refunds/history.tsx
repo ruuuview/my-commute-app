@@ -112,7 +112,7 @@ const ReceiptCard = React.memo(({ claim }: { claim: RadarClaim }) => {
 
   const statusLabel =
     state === 'received'
-      ? outcome?.outcomeStatus === 'APPROVED_PARTIAL'
+      ? outcome?.outcomeStatus === 'PAID_PARTIAL' || outcome?.outcomeStatus === 'APPROVED_PARTIAL'
         ? 'Settled — partial payout'
         : 'Settled'
       : state === 'filed'

@@ -553,6 +553,22 @@ private struct ExpandedStatusPill: View {
 private struct LockScreenView: View {
   let context: ActivityViewContext<MyCommuteLiveActivityAttributes>
 
+  private var cardDestinationURL: URL? {
+    if context.attributes.isShushCard || context.state.severityTier >= 1 {
+      return URL(string: "mycommute://reroute?line=\(context.attributes.lineId)")
+    }
+    let sid = context.attributes.originStation.isEmpty
+      ? (context.attributes.stationId ?? "")
+      : context.attributes.originStation
+    let sname = context.state.currentStationName ?? sid
+    if !sid.isEmpty {
+      let encId = sid.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sid
+      let encName = sname.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? sname
+      return URL(string: "mycommute://station-detail?stationId=\(encId)&stationName=\(encName)")
+    }
+    return URL(string: "mycommute://")
+  }
+
   var body: some View {
     // Neutral glass: bare system activity background with a sharp 0.5pt white
     // rim. No line-color wash, no inner material overlays (Rule 5 / Rule 12).
@@ -566,6 +582,6 @@ private struct LockScreenView: View {
       )
       .activityBackgroundTint(Color.black.opacity(0.35))
       .activitySystemActionForegroundColor(.white)
-      .widgetURL(URL(string: "mycommute://reroute?line=\(context.attributes.lineId)"))
+      .widgetURL(cardDestinationURL)
   }
 }

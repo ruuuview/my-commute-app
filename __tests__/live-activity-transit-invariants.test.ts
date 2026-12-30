@@ -228,9 +228,11 @@ describe('Live Activity Transit Corridor & Invariant Suite', () => {
       expect(deliveryTrack).toMatch(/HStack\s*\{[\s\S]*?if let alertDate = alertArrivalDate[\s\S]*?Image\(systemName: "clock"\)[\s\S]*?alertDate\.formatted\(date: \.omitted, time: \.shortened\)[\s\S]*?Spacer\(\)\s*HighlightedRerouteChip\(lineId: lineId\)/);
     });
 
-    it('verifies LockScreenView carries the whitelisted reroute deep link via widgetURL', () => {
+    it('verifies LockScreenView carries the whitelisted reroute and station-detail deep links via widgetURL', () => {
       const liveActivity = fs.readFileSync(liveActivityPath, 'utf8');
-      expect(liveActivity).toContain('widgetURL(URL(string: "mycommute://reroute?line=');
+      expect(liveActivity).toContain('widgetURL(cardDestinationURL)');
+      expect(liveActivity).toContain('mycommute://reroute?line=');
+      expect(liveActivity).toContain('mycommute://station-detail?stationId=');
     });
 
     it('verifies dead code deleted: ExpandedIslandView, ArrivalRow, displayText, SOFTEN constant', () => {

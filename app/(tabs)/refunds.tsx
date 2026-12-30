@@ -462,12 +462,17 @@ export default function RefundsScreen() {
             claimStatus: nextClaimStatus,
             outcomeStatus: outcome,
             settledAmountPence:
-              outcome === 'PAID_FULL'
-                ? surveyClaim?.amountPence
-                : settledAmountPence ?? surveyClaim?.amountPence,
+              outcome === 'REJECTED'
+                ? 0
+                : outcome === 'PAID_FULL'
+                  ? surveyClaim?.amountPence
+                  : settledAmountPence ?? surveyClaim?.amountPence,
           }),
         })
         if (!res.ok) throw new Error('Survey PATCH failed')
+        if (outcome === 'REJECTED') {
+          snoozeSurvey(id)
+        }
         await fetchClaims(true)
       } catch (e) {
         console.warn('[RefundRadar] Survey submission failed:', e)

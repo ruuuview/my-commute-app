@@ -34,6 +34,8 @@ import { requireOptionalNativeModule } from 'expo-modules-core';
 import Constants, { ExecutionEnvironment } from 'expo-constants';
 import { createMMKV } from 'react-native-mmkv';
 import { getTier2Cache } from '../services/tier2Cache';
+import { getVisibleArrivals } from '../selectors/stationLines';
+import { cleanDisplayStationName } from '../data/tflStations';
 import { normaliseLineId } from '../utils/normaliseLineId';
 import { tflCapitalise } from '../utils/tflCapitalise';
 import MyCommuteLiveActivityModuleDefault, {
@@ -852,14 +854,26 @@ export class LiveActivityService {
     const { cleanLineId } = normaliseLineId(cache.lineId || lineId);
     const lineName = tflCapitalise(cleanLineId);
 
-    // Arrivals: earliest first (cache already sorted by timeToStation).
-    const arrivals = (cache.platforms || [])
-      .slice(0, 3)
-      .map((p) => ({
-        destinationName: p.destinationName || '',
-        timeToStationSeconds: Math.max(0, Math.round(p.timeToStation || 0)),
-        via: p.via,
-      }));
+    // Filter arrivals strictly to the user's dashboard lines when lineId metadata is present
+    // (reuses canonical getVisibleArrivals selector — never reinvents line filtering).
+    const rawPlatforms = cache.platforms || [];
+    const dashboardLines = getUserPreferencesStore()?.getState?.()?.selectedLines || [];
+    const hasLineIds = rawPlatforms.some((p) => typeof p.lineId === 'string' && p.lineId.trim().length > 0);
+    const filteredPlatforms =
+      hasLineIds && dashboardLines.length > 0
+        ? getVisibleArrivals(
+            rawPlatforms.map((p) => ({ ...p, lineId: p.lineId || '' })),
+            dashboardLines
+          )
+        : rawPlatforms;
+
+    // Arrivals: keep soonest 3 for hero/countdown row; endpoint list scans ALL filtered platforms.
+    const allFilteredArrivals = filteredPlatforms.map((p) => ({
+      destinationName: cleanDisplayStationName(p.destinationName || '').trim() || (p.destinationName || ''),
+      timeToStationSeconds: Math.max(0, Math.round(p.timeToStation || 0)),
+      via: p.via,
+    }));
+    const arrivals = allFilteredArrivals.slice(0, 3);
 
     if (arrivals.length === 0) {
       // No arrivals cached -> honest void, not a false card.
@@ -998,7 +1012,7 @@ export class LiveActivityService {
 
     const liveEndpoints = Array.from(
       new Set(
-        arrivals.map((a) => {
+        allFilteredArrivals.map((a) => {
           if (a.via) {
             const shortVia = a.via.replace(/^via\s+/i, '').trim();
             return `${a.destinationName} (${shortVia})`;
@@ -1045,15 +1059,17 @@ export class LiveActivityService {
     const destinationStationName =
       backgroundStorage.getString('commute_destination_name') || undefined;
 
-    // Build approaching endpoints for Phase 1 delivery track (up to 2 distinct endpoints)
+    // Build ALL distinct approaching endpoints from dashboard-line arrivals (not capped to first 3 trains).
+    // Order: usual/pinned destination first, then soonest arrival.
+    // Display cap: 1–4 endpoints -> show all; 5+ endpoints -> top 3 chips + "+X more" (computed from availableEndpoints.length).
     const distinctEndpointsMap = new Map<string, ApproachingEndpointPayload>();
-    for (const arr of arrivals) {
+    for (const arr of allFilteredArrivals) {
       const dest = arr.destinationName;
       if (!dest) continue;
-      const key = `${dest}_${arr.via || ''}`;
-      if (!distinctEndpointsMap.has(key) && distinctEndpointsMap.size < 2) {
+      const viaClean = arr.via ? arr.via.replace(/^via\s+/i, '').trim() : undefined;
+      const key = `${dest.toLowerCase()}_${(viaClean || '').toLowerCase()}`;
+      if (!distinctEndpointsMap.has(key)) {
         const mins = Math.max(0, Math.round(arr.timeToStationSeconds / 60));
-        const viaClean = arr.via ? arr.via.replace(/^via\s+/i, '').trim() : undefined;
         distinctEndpointsMap.set(key, {
           destinationName: dest,
           branchText: viaClean,
@@ -1064,7 +1080,26 @@ export class LiveActivityService {
         });
       }
     }
-    const approachingEndpoints = Array.from(distinctEndpointsMap.values());
+    const allDistinctEndpoints = Array.from(distinctEndpointsMap.values());
+    const preferredLower = (
+      backgroundStorage.getString('commute_selected_endpoint') ||
+      destinationStationName ||
+      ''
+    )
+      .toLowerCase()
+      .trim();
+    if (preferredLower) {
+      allDistinctEndpoints.sort((a, b) => {
+        const aPref = preferredLower.includes(a.destinationName.toLowerCase()) || a.destinationName.toLowerCase().includes(preferredLower);
+        const bPref = preferredLower.includes(b.destinationName.toLowerCase()) || b.destinationName.toLowerCase().includes(preferredLower);
+        if (aPref !== bPref) return aPref ? -1 : 1;
+        return (a.etaTimestamp ?? 0) - (b.etaTimestamp ?? 0);
+      });
+    }
+    const approachingEndpoints =
+      allDistinctEndpoints.length > 4
+        ? allDistinctEndpoints.slice(0, 3)
+        : allDistinctEndpoints.slice(0, 4);
 
     const nextStationName = backgroundStorage.getString('commute_next_station_name') || undefined;
     const nextStationEtaTimestamp = backgroundStorage.getNumber('commute_next_station_eta_timestamp') || undefined;
@@ -1243,6 +1278,34 @@ export class LiveActivityService {
     try {
       const identity = await this.resolveDeviceIdentity();
       const enrichedPayload = this.withAuthBridgeFields(payload, identity);
+
+      // When iPhone is locked/backgrounded, iOS blocks local Activity.request().
+      // Trigger backend APNs Push-to-Start so Apple places the Station / Journey card on Lock Screen.
+      if (AppState.currentState && AppState.currentState !== 'active' && identity?.userId && identity?.apiKey) {
+        try {
+          const resp = await fetchWithTimeout(`${APP_CONFIG.BACKEND_API_URL}/api/sessions/start-live-activity`, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-user-id': identity.userId,
+              'x-api-key': identity.apiKey,
+            },
+            body: JSON.stringify(enrichedPayload),
+            timeoutMs: 6000,
+          });
+          if (resp.ok) {
+            const data = await resp.json().catch(() => null);
+            if (data?.started) {
+              console.log(`[LiveActivityService] Started background Push-to-Start ${data.journeyId} in ${deliveryMode} mode`);
+              track('shush_session_started', { trigger: `${trigger}_pts`, mode: deliveryMode });
+              return String(data.journeyId || payload.journeyId);
+            }
+          }
+        } catch (ptsErr) {
+          console.warn('[LiveActivityService] Background Push-to-Start fallback failed, trying local start:', ptsErr);
+        }
+      }
+
       const activityId = await nativeModule.startCommuteActivity(enrichedPayload);
       console.log(`[LiveActivityService] Started activity ${activityId} in ${deliveryMode} mode`);
       track('shush_session_started', { trigger, mode: deliveryMode });
